@@ -1,0 +1,46 @@
+/*
+!/.gitignore
+!/README.md
+!/CODING_STANDARD.md
+!/ACQ_F407/
+!/H21E_SERVER/
+!/H21E_CLIENT/
+!/HRTD_J232_Common/
+!/firmware-baseline/
+
+# IDE state and generated firmware outputs.
+**/.vscode/
+**/__pycache__/
+*.py[cod]
+*.log
+*.uvguix.*
+*.uvoptx
+/ACQ_F407/MDK-ARM/ACQ_F407_MX/
+/ACQ_F407/MDK-ARM/*.lst
+/ACQ_F407/MDK-ARM/Objects/
+/ACQ_F407/MDK-ARM/Listings/
+/H21E_SERVER/sdk/output/
+/H21E_CLIENT/sdk/output/
+/H21E_SERVER/sdk/interim_binary/**/nv/
+/H21E_CLIENT/sdk/interim_binary/**/nv/
+/H21E_SERVER/sdk/interim_binary/**/partition/
+/H21E_CLIENT/sdk/interim_binary/**/partition/
+/HRTD_J232_Common/tests/*.exe
+
+# Vendor toolchain and reference material kept in the local SDK installation.
+/H21E_SERVER/sdk/tools/bin/compiler/
+/H21E_CLIENT/sdk/tools/bin/compiler/
+/H21E_SERVER/sdk/docs/
+/H21E_CLIENT/sdk/docs/
+/H21E_SERVER/sdk/analyzerJson/
+/H21E_CLIENT/sdk/analyzerJson/
+
+# Local signing credentials.
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+*private*.pem
+*privkey*.pem
+.env

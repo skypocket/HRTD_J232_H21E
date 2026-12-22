@@ -1,0 +1,13 @@
+LR_FLASH 0x08000000 0x00010000 {
+    ER_FLASH 0x08000000 0x00010000 {
+        startup_stm32f407xx.o (RESET, +First)
+        *(InRoot$$Sections)
+        .ANY (+RO)
+    }
+    RW_CCM 0x10000000 UNINIT 0x00010000 {
+        sampling.o (.bss.acq_ccm)
+    }
+    RW_SRAM1 0x20000000 0x0001C000 {
+        .ANY (+RW +ZI)
+    }
+}

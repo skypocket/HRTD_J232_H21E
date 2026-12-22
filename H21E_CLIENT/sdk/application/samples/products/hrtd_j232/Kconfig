@@ -1,0 +1,50 @@
+# HRTD-J232 H21E 透传固件样例配置
+config SAMPLE_SUPPORT_HRTD_J232
+    bool
+    prompt "Enable HRTD-J232 H21E pass-through firmware"
+    default n
+    depends on ENABLE_PRODUCTS_SAMPLE
+    help
+        Build the HRTD-J232 role firmware from the project root and HRTD_J232_Common.
+
+if SAMPLE_SUPPORT_HRTD_J232
+
+choice
+    prompt "Select HRTD-J232 H21E role"
+    default HRTD_J232_ROLE_CLIENT
+    config HRTD_J232_ROLE_SERVER
+        bool "Collector side server role"
+    config HRTD_J232_ROLE_CLIENT
+        bool "Hub side client role"
+endchoice
+
+config HRTD_J232_TEST_CLEAR_PAIR
+    bool "Clear the configured bench peer pairing once at startup"
+    default n
+    help
+        Use only in the dedicated bench recovery package. The Client clears
+        node A and Server A clears only its configured hub.
+
+config HRTD_J232_UART_TXD_PIN
+    int
+    prompt "UART TXD pin for the HRTD-J232 H21E firmware"
+    default 19
+    help
+        Must match the module test board UART connection.
+
+config HRTD_J232_UART_RXD_PIN
+    int
+    prompt "UART RXD pin for the HRTD-J232 H21E firmware"
+    default 20
+    help
+        Must match the module test board UART connection.
+
+config HRTD_J232_UART_BAUD
+    int
+    prompt "UART baud rate for the HRTD-J232 H21E firmware"
+    default 1000000
+    help
+        Must match the host MCU or PC serial port. Client debug builds may
+        use 115200; production H21E uses 1000000.
+
+endif

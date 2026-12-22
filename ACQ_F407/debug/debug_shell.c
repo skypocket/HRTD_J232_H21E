@@ -1,0 +1,305 @@
+/**
+ * @file debug_shell.c
+ * @brief F407 台架调试命令行实现
+ * @details 命令行按换行结束，支持 CRLF 和 LF。输入被放入固定环形缓存，主循环
+ *          每个 step 最多消费给定字节数，避免串口连续输入长期占用采样循环。
+ * @version 0.1.0
+ * @date 2026-12-16
+ * @author HRTD-J232 开发组
+ * @copyright 项目代码，权利归项目权利人所有。
+ * @par 修改记录
+ * 2026-12-16 初版。
+ */
+#include "debug_shell.h"
+#include "hrtd_j232_version.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/** @brief 单条命令处理函数。 */
+typedef void (*debug_shell_handler_t)(debug_shell_t *shell, const char *args);
+
+/** @brief 命令表项。 */
+typedef struct {
+    const char *name;             /**< 命令名，不含空格。 */
+    const char *usage;            /**< 帮助文本。 */
+    debug_shell_handler_t handler;/**< 执行函数。 */
+} debug_shell_command_t;
+
+/**
+ * @brief 向输出设备写入一段文本。
+ * @param[in] shell Shell 对象。
+ * @param[in] text 以零结尾的文本。
+ * @note 输出回调为空时安全跳过。
+ */
+static void shell_write(debug_shell_t *shell, const char *text)
+{
+    if (shell->bindings.write != NULL) {
+        shell->bindings.write(shell->bindings.ctx, (const uint8_t *)text, strlen(text));
+    }
+}
+
+/**
+ * @brief 输出命令表的帮助文本。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_help(debug_shell_t *shell, const char *args);
+
+/**
+ * @brief 输出当前状态快照。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_status(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    if (shell->bindings.status == NULL) {
+        shell_write(shell, "ERR status unavailable\r\n");
+        return;
+    }
+
+    static char buffer[1024];
+
+    shell->bindings.status(shell->bindings.ctx, buffer, sizeof(buffer));
+    shell_write(shell, buffer);
+}
+
+/**
+ * @brief 输出构建和协议版本。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_version(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    shell_write(shell, "HRTD-J232-F407 " HRTD_J232_FW_VERSION " protocol 1 schema 1\r\n");
+}
+
+/**
+ * @brief 报告当前台架构建未接入的可选服务。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_unavailable(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    shell_write(shell, "ERR EUNSUP: service not built in H21E validation target\r\n");
+}
+
+/**
+ * @brief 触发布局好的 H21E 台架测试帧。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_h21e(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    if (shell->bindings.h21e_send == NULL) {
+        shell_write(shell, "ERR EUNSUP: H21E bench send not bound\r\n");
+        return;
+    }
+
+    status_t status = shell->bindings.h21e_send(shell->bindings.ctx);
+    char text[48];
+
+    (void)snprintf(text, sizeof(text), "h21e send: status=%d\r\n", (int)status);
+    shell_write(shell, text);
+}
+
+/**
+ * @brief 输出命令帮助。
+ * @param[in] shell Shell 对象。
+ * @param[in] args 未使用。
+ */
+static void command_help(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    shell_write(shell, "Commands:\r\n"
+                       "  help                 show this help\r\n"
+                       "  status               sampling and radio status\r\n"
+                       "  version              build and protocol version\r\n"
+                       "  rf list              radio profiles (not built)\r\n"
+                       "  param list|get|set   parameter service (not built)\r\n"
+                       "  RFTEST LIST|STATUS   power test (not built)\r\n");
+}
+
+/** @brief 命令表，保持静态只读，不动态注册。 */
+static const debug_shell_command_t s_commands[] = {
+    { "help", "show help", command_help },
+    { "status", "show system status", command_status },
+    { "version", "show version", command_version },
+    { "rf", "radio operations", command_unavailable },
+    { "param", "parameter operations", command_unavailable },
+    { "h21e", "queue H21E bench message", command_h21e },
+    { "RFTEST", "radio power test", command_unavailable }
+};
+
+/**
+ * @brief 按命令名查找表项。
+ * @param[in] name 命令名。
+ * @return 命令表项，未知命令返回 NULL。
+ */
+static const debug_shell_command_t *find_command(const char *name)
+{
+    for (size_t i = 0U; i < sizeof(s_commands) / sizeof(s_commands[0]); ++i) {
+        if (strcmp(s_commands[i].name, name) == 0) {
+            return &s_commands[i];
+        }
+    }
+
+    return NULL;
+}
+
+/**
+ * @brief 执行一行已闭合的命令。
+ * @param[in,out] shell Shell 对象。
+ * @param[in] line 以零结尾的命令行。
+ * @note 命令名后的参数原样传入处理器；空行忽略。
+ */
+static void execute_line(debug_shell_t *shell, char *line)
+{
+    while (*line == ' ' || *line == '\t') {
+        ++line;
+    }
+
+    if (*line == '\0') {
+        return;
+    }
+
+    char *name = line;
+    char *args = line;
+
+    while (*args != '\0' && *args != ' ' && *args != '\t') {
+        ++args;
+    }
+
+    if (*args != '\0') {
+        *args = '\0';
+        ++args;
+    }
+
+    const debug_shell_command_t *command = find_command(name);
+
+    if (command == NULL) {
+        ++shell->invalid;
+        shell_write(shell, "ERR EINVAL: unknown command\r\n");
+        return;
+    }
+
+    ++shell->commands;
+    command->handler(shell, args);
+}
+
+/**
+ * @brief 将回调配置按值保存到 Shell，避免继续访问调用方的临时变量。
+ * @param[out] shell 非空实例，成功时清空输入缓冲及计数。
+ * @param[in] bindings 非空回调表，借用至返回；其中 ctx 仍由调用者持有。
+ * @return OK 初始化完成；EINVAL 表或写回调缺失，实例保持原值。
+ */
+status_t debug_shell_init(debug_shell_t *shell, const debug_shell_bindings_t *bindings)
+{
+    if (shell == NULL || bindings == NULL || bindings->write == NULL) {
+        return EINVAL;
+    }
+
+    memset(shell, 0, sizeof(*shell));
+    shell->bindings = *bindings;
+    return OK;
+}
+
+/**
+ * @brief 向输入环投入一个字节。
+ * @param[in,out] shell 对象。
+ * @param[in] byte 输入字节。
+ * @return OK、EBUSY 或 EINVAL。
+ */
+status_t debug_shell_rx(debug_shell_t *shell, uint8_t byte)
+{
+    if (shell == NULL) {
+        return EINVAL;
+    }
+
+    if (shell->rx_used == DEBUG_SHELL_RX_DEPTH) {
+        ++shell->overflows;
+        return EBUSY;
+    }
+
+    uint16_t tail = (uint16_t)((shell->rx_head + shell->rx_used) % DEBUG_SHELL_RX_DEPTH);
+
+    shell->rx[tail] = byte;
+    ++shell->rx_used;
+    return OK;
+}
+
+/**
+ * @brief 解析输入并按预算执行完整行。
+ * @param[in,out] shell 对象。
+ * @param[in] now_us 当前时间，预留给异步命令。
+ * @param[in] budget 最多消费字节数。
+ * @return 下一次期限。
+ */
+uint64_t debug_shell_step(debug_shell_t *shell, uint64_t now_us, unsigned budget)
+{
+    (void)now_us;
+    if (shell == NULL || budget == 0U) {
+        return UINT64_MAX;
+    }
+
+    for (unsigned int i = 0U; i < budget && shell->rx_used != 0U; ++i) {
+        uint8_t byte = shell->rx[shell->rx_head];
+
+        shell->rx_head = (uint16_t)((shell->rx_head + 1U) % DEBUG_SHELL_RX_DEPTH);
+        --shell->rx_used;
+
+        if (byte == '\r' || byte == '\n') {
+            if (byte == '\n' && shell->previous_cr) {
+                shell->previous_cr = false;
+                continue;
+            }
+
+            shell->previous_cr = byte == '\r';
+
+            if (shell->line_overflow) {
+                ++shell->invalid;
+                shell->line_length = 0U;
+                shell->line_overflow = false;
+                shell_write(shell, "ERR EINVAL: line too long\r\n");
+                continue;
+            }
+
+            shell->line[shell->line_length] = '\0';
+            execute_line(shell, shell->line);
+            shell->line_length = 0U;
+            continue;
+        }
+
+        shell->previous_cr = false;
+        if (shell->line_length >= DEBUG_SHELL_LINE_MAX) {
+            shell->line_overflow = true;
+            continue;
+        }
+
+        shell->line[shell->line_length] = (char)byte;
+        ++shell->line_length;
+    }
+
+    return UINT64_MAX;
+}
+
+/**
+ * @brief 读取统计快照。
+ * @param[in] shell 对象。
+ * @param[out] out 统计。
+ */
+void debug_shell_get_stats(const debug_shell_t *shell, debug_shell_stats_t *out)
+{
+    if (shell == NULL || out == NULL) {
+        return;
+    }
+
+    out->commands = shell->commands;
+    out->invalid = shell->invalid;
+    out->overflows = shell->overflows;
+    out->rejected = shell->rejected;
+}

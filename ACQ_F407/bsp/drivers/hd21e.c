@@ -1,0 +1,801 @@
+/**
+ * @file hd21e.c
+ * @brief F407 侧 HD-21E 透传设备驱动
+ * @details 设备输入是 DATA_TX 正文字节，驱动补窗口编号并编码为 UART 记录；
+ *          输出把 H21E 记录转换为 radio_event_t。所有平台动作经 hd21e_io_t 注入，
+ *          主机测试可使用假 UART，F407 板级只需实现回调。
+ * @version 0.1.0
+ * @date 2026-12-16
+ * @author HRTD-J232 开发组
+ * @copyright 项目代码，权利归项目权利人所有。
+ * @par 修改记录
+ * 2026-12-16 初版。
+ */
+#include "hd21e.h"
+
+#include <string.h>
+
+enum {
+    HD21E_WINDOW_MAX_US = 1000000U,
+    HD21E_POLL_BYTES = 64U,
+    HD21E_POLL_INTERVAL_US = 1000U,
+    HD21E_READY_SCAN = 1U,
+    HD21E_READY_TX = 4U,
+    HD21E_PROFILE_ID = 0x2100U,
+    HD21E_NODE_MAX = 3U
+};
+
+/**
+ * @brief 写一个小端 32 位字段。
+ * @param[out] dst 至少四字节。
+ * @param[in] value 字段值。
+ */
+static void write_le32(uint8_t *dst, uint32_t value)
+{
+    for (unsigned int i = 0U; i < 4U; ++i) {
+        dst[i] = (uint8_t)(value >> (i * 8U));
+    }
+}
+
+/**
+ * @brief 从事件队列取出一条上报。
+ * @param[in,out] data 驱动数据。
+ * @param[in] event 事件。
+ * @return 入队成功为 true；队列满时计数丢弃。
+ */
+static bool push_event(hd21e_data_t *data, const radio_event_t *event)
+{
+    if (data->event_count == RADIO_EVENT_DEPTH) {
+        return false;
+    }
+
+    data->events[data->event_tail] = *event;
+    data->event_tail = (uint8_t)((data->event_tail + 1U) % RADIO_EVENT_DEPTH);
+    ++data->event_count;
+    return true;
+}
+
+/**
+ * @brief 生成发送完成事件。
+ * @param[in,out] data 驱动数据。
+ * @param[in] token 发送令牌。
+ * @param[in] generation 设备代数。
+ * @param[in] status 完成结果。
+ * @param[in] now_us 完成时间。
+ */
+static void emit_tx_result(hd21e_data_t *data, uint32_t token, uint32_t generation,
+                           status_t status, uint64_t now_us)
+{
+    radio_event_t event = {
+        .kind = RADIO_EVENT_TX_DONE,
+        .token = token,
+        .generation = generation,
+        .status = status,
+        .ticks = now_us,
+        .stamp_quality = RADIO_STAMP_ESTIMATED
+    };
+
+    (void)push_event(data, &event);
+}
+
+/**
+ * @brief 结束当前窗口并产生 RX_END 事件。
+ * @param[in,out] data 驱动数据。
+ * @param[in] status 结束原因。
+ * @param[in] now_us 结束时间。
+ */
+static void close_window(hd21e_data_t *data, status_t status, uint64_t now_us)
+{
+    if (!data->window_requested) {
+        return;
+    }
+
+    radio_event_t event = {
+        .kind = RADIO_EVENT_RX_END,
+        .token = data->window_token,
+        .generation = data->generation,
+        .status = status,
+        .ticks = now_us,
+        .stamp_quality = RADIO_STAMP_ESTIMATED
+    };
+
+    data->window_requested = false;
+    data->window_sent = false;
+    data->window_accepted = false;
+    data->window_active = false;
+    data->window_ready = 0U;
+    (void)push_event(data, &event);
+}
+
+/**
+ * @brief 清除本次发送状态并产生终态事件。
+ * @param[in,out] data 驱动数据。
+ * @param[in] status 失败原因。
+ * @param[in] now_us 当前时间。
+ */
+static void abort_tx(hd21e_data_t *data, status_t status, uint64_t now_us)
+{
+    if (!data->tx_pending) {
+        return;
+    }
+
+    emit_tx_result(data, data->tx_token, data->tx_generation, status, now_us);
+    data->tx_pending = false;
+    data->tx_sent = false;
+    if (status != OK) {
+        ++data->tx_errors;
+    }
+}
+
+/**
+ * @brief 编码并发送一个 H21E UART 记录。
+ * @param[in] config 设备配置。
+ * @param[in] record 完整控制记录。
+ * @return 串口接受整帧时为 true。
+ */
+static bool send_record(const hd21e_config_t *config, const h21e_record_t *record)
+{
+    uint8_t frame[H21E_UART_FRAME_MAX];
+    size_t length = h21e_encode_uart(record, frame);
+
+    if (length == 0U) {
+        return false;
+    }
+
+    return config->io.send(config->io.ctx, frame, length);
+}
+
+/**
+ * @brief 构造 WINDOW_SET 记录。
+ * @param[in] window_id 窗口编号。
+ * @param[in] flags 方向位。
+ * @param[in] open_after 相对开启时间。
+ * @param[in] close_after 相对关闭时间。
+ * @param[out] record 控制记录。
+ */
+static void make_window_record(uint32_t window_id, uint8_t flags,
+                               uint32_t open_after, uint32_t close_after,
+                               h21e_record_t *record)
+{
+    *record = (h21e_record_t) {
+        .type = H21E_WINDOW_SET,
+        .token = window_id,
+        .length = 13U
+    };
+    write_le32(record->payload, window_id);
+    record->payload[4] = flags;
+    write_le32(record->payload + 5U, open_after);
+    write_le32(record->payload + 9U, close_after);
+}
+
+/**
+ * @brief 确认紧凑广播属于当前可扫描窗口，并拒绝迟到的旧窗口报告。
+ * @param[in] data 非空的当前窗口状态。
+ * @param[in] record 非空通过 UART 校验的 COMPACT_RX 记录。
+ * @param[in] now_us 记录校验完成时的单调微秒，窗口终点排除。
+ * @return 窗口编号、扫描能力和时刻均匹配时为 true。
+ */
+static bool compact_in_window(const hd21e_data_t *data, const h21e_record_t *record,
+                              uint64_t now_us)
+{
+    if (record->length < 4U || !data->window_requested ||
+        (data->window_ready & HD21E_READY_SCAN) == 0U ||
+        now_us < data->window_start_us || now_us >= data->window_end_us) {
+        return false;
+    }
+    const uint8_t *bytes = record->payload;
+    uint32_t id = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) |
+                  ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
+    return id == data->window_id;
+}
+
+/**
+ * @brief 更新窗口和发送状态，或发布接收事件供上层验证业务。
+ * @param[in,out] data 非空驱动数据，由无线主循环独占。
+ * @param[in] record 通过串口完整性校验的记录，发布前按值复制。
+ * @param[in] now_us 当前单调微秒，迟到的紧凑广播不入队。
+ */
+static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint64_t now_us)
+{
+    switch (record->type) {
+        case H21E_BOOT:
+            if (record->length != 1U || record->payload[0] != 1U) {
+                ++data->protocol_errors;
+                break;
+            }
+            ++data->boot_count;
+            data->boot_seen = true;
+            data->link_up = false;
+            data->window_id = 0U;
+            abort_tx(data, EIO, now_us);
+            close_window(data, ETIME, now_us);
+            break;
+        case H21E_LINK_STATE:
+            if (record->length == 6U && record->payload[0] <= 1U) {
+                data->link_up = record->payload[0] == 1U;
+                data->link_up_count += data->link_up ? 1U : 0U;
+            }
+            break;
+        case H21E_WINDOW_STATE:
+            if (record->length == 6U) {
+                uint32_t id = (uint32_t)record->payload[0] |
+                              ((uint32_t)record->payload[1] << 8U) |
+                              ((uint32_t)record->payload[2] << 16U) |
+                              ((uint32_t)record->payload[3] << 24U);
+
+                if (id == data->window_id) {
+                    switch (record->payload[5]) {
+                        case 0U:
+                        case 1U:
+                            data->window_accepted = true;
+                            data->window_ready = record->payload[4] & data->window_flags;
+                            break;
+                        case 2U:
+                            close_window(data, OK, now_us);
+                            break;
+                        case 3U:
+                            close_window(data, ETIME, now_us);
+                            break;
+                        default:
+                            ++data->protocol_errors;
+                            break;
+                    }
+                }
+            } else {
+                ++data->protocol_errors;
+            }
+            break;
+        case H21E_RADIO_INFO:
+            if (h21e_parse_radio_info(record, &data->srv_radio)) {
+                data->srv_radio_seen = true;
+            } else {
+                ++data->protocol_errors;
+            }
+            break;
+        case H21E_SCAN_DIAG:
+            /* 扫描诊断由外部串口抓包解析，不改变 F407 的窗口状态。 */
+            break;
+        case H21E_TX_RESULT:
+            if (record->length == 2U && data->tx_pending && data->tx_sent &&
+                record->token == data->tx_token) {
+                status_t status = record->payload[0] == 0U ? OK : EIO;
+
+                emit_tx_result(data, data->tx_token, data->tx_generation, status, now_us);
+                data->tx_pending = false;
+                data->tx_sent = false;
+                if (status != OK) {
+                    ++data->tx_errors;
+                }
+            }
+            break;
+        case H21E_DATA_RX:
+        case H21E_COMPACT_RX: {
+            if (record->length > RADIO_MAX_PAYLOAD ||
+                (record->type == H21E_COMPACT_RX && !compact_in_window(data, record, now_us))) {
+                ++data->protocol_errors;
+                break;
+            }
+
+            radio_event_t event = {
+                .kind = RADIO_EVENT_RX,
+                .token = 0U,
+                .generation = data->generation,
+                .status = OK,
+                .ticks = now_us,
+            .stamp_quality = RADIO_STAMP_ESTIMATED,
+            .frame_type = record->type,
+            .data_len = record->length
+            };
+
+            memcpy(event.data, record->payload, record->length);
+            (void)push_event(data, &event);
+            break;
+        }
+        case H21E_RX_OVERRUN:
+            if (record->length == 8U) {
+                ++data->rx_overruns;
+            }
+            break;
+        default:
+            ++data->protocol_errors;
+            break;
+    }
+}
+
+/**
+ * @brief 从平台读取并解析可用 UART 字节。
+ * @param[in,out] data 驱动数据。
+ * @param[in] config 设备配置。
+ * @param[in] now_us 当前时间。
+ * @note 每轮最多读取固定批量，避免单次轮询长期占用主循环。
+ */
+static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t now_us)
+{
+    uint8_t bytes[HD21E_POLL_BYTES];
+    bool gap = false;
+    size_t count = config->io.read(config->io.ctx, bytes, sizeof(bytes), &gap);
+
+    if (gap) {
+        h21e_uart_gap(&data->uart);
+    }
+
+    for (size_t i = 0U; i < count; ++i) {
+        h21e_record_t record;
+
+        if (h21e_receive_uart(&data->uart, bytes[i], &record)) {
+            process_record(data, &record, now_us);
+        }
+    }
+}
+
+/**
+ * @brief 初始化设备，复位模组并开始异步接收 BOOT。
+ * @param[in,out] dev 设备。
+ * @return OK。
+ * @note 复位后立即返回，不再阻塞等待 BOOT；BOOT 由后续 hd21e_step() 的
+ *       poll_uart() 持续接收并置位 boot_seen。收到 BOOT 前驱动不接受窗口和发送。
+ */
+static status_t hd21e_init_device(radio_dev_t *dev)
+{
+    hd21e_data_t *data = dev->data;
+    const hd21e_config_t *config = dev->config;
+
+    memset(data, 0, sizeof(*data));
+    data->phy = (radio_phy_t) {
+        .frequency_hz = 2400000000U,
+        .bitrate_bps = 1000000U,
+        .payload_bytes = H21E_BUSINESS_MAX,
+        .profile_id = HD21E_PROFILE_ID,
+        .tx_power_dbm = 0
+    };
+
+    config->io.reset(config->io.ctx, true);
+    config->io.delay_us(config->io.ctx, 1000U);
+    config->io.reset(config->io.ctx, false);
+    config->io.delay_us(config->io.ctx, 2000U);
+
+    data->phy_valid = true;
+    return OK;
+}
+
+/**
+ * @brief 查询设备能力。
+ * @param[in] dev 设备。
+ * @param[out] caps 能力。
+ * @return OK 或 EINVAL。
+ */
+static status_t hd21e_caps(const radio_dev_t *dev, radio_caps_t *caps)
+{
+    (void)dev;
+    if (caps == NULL) {
+        return EINVAL;
+    }
+
+    *caps = (radio_caps_t) {
+        .max_payload = H21E_BUSINESS_MAX,
+        .fixed_payload = 0U,
+        .features = RADIO_FEATURE_HALF_DUPLEX | RADIO_FEATURE_BROADCAST |
+                    RADIO_FEATURE_TIMED_TX | RADIO_FEATURE_TIMED_RX,
+        .turnaround_us = 0U,
+        .stamp_hz = 0U
+    };
+    return OK;
+}
+
+/**
+ * @brief 接受并保存 H21E 名义 PHY。
+ * @param[in,out] dev 设备。
+ * @param[in] phy 目标 PHY。
+ * @return OK 或 EINVAL。
+ * @note H21E 工作在固定 UART 和 SLE 连接上，频率字段不参与寄存器配置。
+ */
+static status_t hd21e_configure(radio_dev_t *dev, const radio_phy_t *phy)
+{
+    hd21e_data_t *data = dev->data;
+
+    if (phy == NULL || phy->payload_bytes > H21E_TX_HEADER + H21E_BUSINESS_MAX) {
+        return EINVAL;
+    }
+
+    data->phy = *phy;
+    data->phy_valid = true;
+    return OK;
+}
+
+/**
+ * @brief 返回唯一的 H21E 档位描述。
+ * @param[in] dev 设备。
+ * @param[in] index 档位序号。
+ * @param[out] out 描述。
+ * @return OK 或 EAGAIN。
+ */
+static status_t hd21e_profile_get(const radio_dev_t *dev, uint16_t index,
+                                  radio_profile_t *out)
+{
+    (void)dev;
+    if (out == NULL) {
+        return EINVAL;
+    }
+
+    if (index != 0U) {
+        return EAGAIN;
+    }
+
+    *out = (radio_profile_t) {
+        .id = HD21E_PROFILE_ID,
+        .name = "H21E_SLE",
+        .frequency_hz = 2400000000U,
+        .bitrate_bps = 1000000U,
+        .deviation_hz = 0U,
+        .rx_bw_hz = 0U,
+        .packet_bytes = H21E_BUSINESS_MAX,
+        .power_min_dbm = 0,
+        .power_max_dbm = 0,
+        .board_band_mask = 0U
+    };
+    return OK;
+}
+
+/**
+ * @brief 读取当前 PHY。
+ * @param[in] dev 设备。
+ * @param[out] out PHY。
+ * @return OK 或 EAGAIN。
+ */
+static status_t hd21e_get_phy(const radio_dev_t *dev, radio_phy_t *out)
+{
+    const hd21e_data_t *data = dev->data;
+
+    if (out == NULL) {
+        return EINVAL;
+    }
+
+    if (!data->phy_valid) {
+        return EAGAIN;
+    }
+
+    *out = data->phy;
+    return OK;
+}
+
+/**
+ * @brief 受理一条业务消息并等待窗口打开。
+ * @param[in,out] dev 设备。
+ * @param[in] request 发送请求，data 为业务消息正文，meta 为传输身份。
+ * @return OK、EBUSY、ETIME 或 EINVAL。
+ */
+static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
+{
+    hd21e_data_t *data = dev->data;
+    const hd21e_config_t *config = dev->config;
+
+    if (request == NULL || request->data == NULL ||
+        request->len < H21E_BUSINESS_MIN || request->len > H21E_BUSINESS_MAX ||
+        request->due.finish_by_us < request->due.not_before_us) {
+        return EINVAL;
+    }
+
+    if (data->tx_pending) {
+        return EBUSY;
+    }
+
+    if (request->due.finish_by_us <= config->io.now_us(config->io.ctx)) {
+        return ETIME;
+    }
+
+    memcpy(data->tx_message, request->data, request->len);
+    data->tx_length = request->len;
+    data->tx_token = request->token;
+    data->tx_generation = request->generation;
+    data->tx_due = request->due;
+    data->generation = request->generation;
+    data->tx_session = request->meta.session != 0U ? request->meta.session : config->session;
+    data->tx_source = request->meta.source != 0U ? request->meta.source : config->node;
+    data->tx_destination = request->meta.destination;
+    if (request->meta.message_id != 0U) {
+        data->tx_message_id = request->meta.message_id;
+        data->tx_next_message_id = data->tx_message_id;
+    } else {
+        ++data->tx_next_message_id;
+        if (data->tx_next_message_id == 0U) {
+            ++data->tx_next_message_id;
+        }
+        data->tx_message_id = data->tx_next_message_id;
+    }
+    data->tx_pending = true;
+    data->tx_sent = false;
+    return OK;
+}
+
+/**
+ * @brief 受理新窗口并撤销旧窗口，清除旧窗口的方向就绪状态。
+ * @param[in,out] dev 已初始化的设备，限无线主循环调用。
+ * @param[in] window 半开窗口，本地单调微秒，掩码低三位依次为扫描/接收/发送。
+ * @return OK 已受理；ETIME 超出可调度范围；EINVAL 窗口无效。
+ */
+static status_t hd21e_open_rx(radio_dev_t *dev, const radio_window_t *window)
+{
+    hd21e_data_t *data = dev->data;
+    const hd21e_config_t *config = dev->config;
+
+    if (window == NULL || window->end_us <= window->start_us) {
+        return EINVAL;
+    }
+
+    uint64_t now = config->io.now_us(config->io.ctx);
+
+    if (window->end_us <= now || window->end_us - now > HD21E_WINDOW_MAX_US) {
+        return ETIME;
+    }
+
+    if (data->window_requested) {
+        close_window(data, OK, now);
+    }
+
+    ++data->window_id;
+    if (data->window_id == 0U) {
+        ++data->window_id;
+    }
+
+    data->window_requested = true;
+    data->window_sent = false;
+    data->window_accepted = false;
+    data->window_active = false;
+    data->window_ready = 0U;
+    data->window_token = window->token;
+    data->window_start_us = window->start_us;
+    data->window_end_us = window->end_us;
+    data->window_flags = window->mask == 0U ? 0x07U : (uint8_t)(window->mask & 0x07U);
+    data->generation = window->generation;
+    return OK;
+}
+
+/**
+ * @brief 设置电源策略。
+ * @param[in,out] dev 设备。
+ * @param[in] policy 策略。
+ * @return OK 或 EINVAL。
+ */
+static status_t hd21e_set_power_policy(radio_dev_t *dev, const radio_power_policy_t *policy)
+{
+    hd21e_data_t *data = dev->data;
+
+    if (policy == NULL) {
+        return EINVAL;
+    }
+
+    data->policy = *policy;
+    return OK;
+}
+
+/**
+ * @brief 记录空闲截止；H21E 的休眠由 WAKE 释放控制。
+ * @param[in,out] dev 设备。
+ * @param[in] now_us 当前时间。
+ * @param[in] next_window_us 下一窗口。
+ * @return OK。
+ */
+static status_t hd21e_idle_until(radio_dev_t *dev, uint64_t now_us, uint64_t next_window_us)
+{
+    (void)dev;
+    (void)now_us;
+    (void)next_window_us;
+    return OK;
+}
+
+/**
+ * @brief 输出电源统计。
+ * @param[in] dev 设备。
+ * @param[out] out 统计。
+ */
+static void hd21e_get_power_stats(const radio_dev_t *dev, radio_power_stats_t *out)
+{
+    const hd21e_data_t *data = dev->data;
+
+    if (out == NULL) {
+        return;
+    }
+
+    memset(out, 0, sizeof(*out));
+    out->mode = data->policy.mode;
+    out->wake_count = data->wake_count;
+    out->tx_errors = data->tx_errors;
+}
+
+/**
+ * @brief 推进设备状态机。
+ * @param[in,out] dev 设备。
+ * @param[in] now_us 当前时间。
+ * @param[in] budget 本次预算。
+ * @return 下一次期限。
+ */
+static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
+{
+    hd21e_data_t *data = dev->data;
+    const hd21e_config_t *config = dev->config;
+
+    (void)budget;
+    poll_uart(data, config, now_us);
+
+    if (data->window_requested) {
+        if (now_us >= data->window_end_us) {
+            status_t status = data->window_active ? OK : ETIME;
+
+            if (data->wake_high) {
+                config->io.wake(config->io.ctx, false);
+                data->wake_high = false;
+            }
+            close_window(data, status, now_us);
+        } else {
+            if (!data->wake_high) {
+                config->io.wake(config->io.ctx, true);
+                data->wake_high = true;
+                ++data->wake_count;
+            }
+
+            if (!data->window_sent && data->boot_seen &&
+                config->io.ready(config->io.ctx)) {
+                uint64_t start = data->window_start_us > now_us ? data->window_start_us : now_us;
+                uint32_t open_after = (uint32_t)(start - now_us);
+                uint32_t close_after = (uint32_t)(data->window_end_us - now_us);
+
+                if (open_after <= HD21E_WINDOW_MAX_US && close_after <= HD21E_WINDOW_MAX_US) {
+                    h21e_record_t record;
+
+                    make_window_record(data->window_id, data->window_flags,
+                                       open_after, close_after, &record);
+                    if (send_record(config, &record)) {
+                        data->window_sent = true;
+                    }
+                }
+            }
+
+            if (data->window_sent && data->window_accepted && now_us >= data->window_start_us) {
+                data->window_active = true;
+            }
+        }
+    }
+
+    if (data->tx_pending) {
+        if (now_us > data->tx_due.finish_by_us) {
+            abort_tx(data, ETIME, now_us);
+        } else if (!data->tx_sent && data->window_active && data->window_sent &&
+                   (data->window_ready & HD21E_READY_TX) != 0U &&
+                   now_us >= data->tx_due.not_before_us && config->io.ready(config->io.ctx)) {
+            h21e_record_t record = {
+                .type = H21E_DATA_TX,
+                .token = data->tx_token,
+                .length = (uint16_t)(H21E_TX_HEADER + data->tx_length)
+            };
+
+            write_le32(record.payload, data->window_id);
+            record.payload[4] = (uint8_t)data->tx_session;
+            record.payload[5] = (uint8_t)(data->tx_session >> 8U);
+            record.payload[6] = data->tx_source;
+            record.payload[7] = data->tx_destination;
+            record.payload[8] = (uint8_t)data->tx_message_id;
+            record.payload[9] = (uint8_t)(data->tx_message_id >> 8U);
+            record.payload[10] = (uint8_t)data->tx_length;
+            record.payload[11] = (uint8_t)(data->tx_length >> 8U);
+            memcpy(record.payload + H21E_TX_HEADER, data->tx_message, data->tx_length);
+            if (send_record(config, &record)) {
+                data->tx_sent = true;
+            }
+        }
+    }
+
+    if (!data->window_requested && data->wake_high) {
+        config->io.wake(config->io.ctx, false);
+        data->wake_high = false;
+    }
+
+    uint64_t deadline = now_us + HD21E_POLL_INTERVAL_US;
+
+    if (data->window_requested) {
+        if (data->window_active) {
+            deadline = data->window_end_us;
+        } else if (!data->window_sent && data->window_start_us > now_us) {
+            deadline = data->window_start_us;
+        }
+    }
+
+    if (data->tx_pending && data->tx_due.finish_by_us < deadline) {
+        deadline = data->tx_due.finish_by_us;
+    }
+
+    return deadline;
+}
+
+/**
+ * @brief 取出一条事件。
+ * @param[in,out] dev 设备。
+ * @param[out] out 事件。
+ * @return OK 或 EAGAIN/EINVAL。
+ */
+static status_t hd21e_take_event(radio_dev_t *dev, radio_event_t *out)
+{
+    hd21e_data_t *data = dev->data;
+
+    if (out == NULL) {
+        return EINVAL;
+    }
+
+    if (data->event_count == 0U) {
+        return EAGAIN;
+    }
+
+    *out = data->events[data->event_head];
+    data->event_head = (uint8_t)((data->event_head + 1U) % RADIO_EVENT_DEPTH);
+    --data->event_count;
+    return OK;
+}
+
+/**
+ * @brief 停止设备，释放窗口和发送状态。
+ * @param[in,out] dev 设备。
+ * @param[in] deadline_us 停止期限。
+ * @return OK。
+ */
+static status_t hd21e_stop(radio_dev_t *dev, uint64_t deadline_us)
+{
+    hd21e_data_t *data = dev->data;
+    const hd21e_config_t *config = dev->config;
+
+    (void)deadline_us;
+    abort_tx(data, ETIME, config->io.now_us(config->io.ctx));
+    close_window(data, OK, config->io.now_us(config->io.ctx));
+
+    if (data->wake_high) {
+        config->io.wake(config->io.ctx, false);
+        data->wake_high = false;
+    }
+
+    return OK;
+}
+
+/** @brief 驱动操作表。 */
+static const radio_ops_t s_hd21e_ops = {
+    .init = hd21e_init_device,
+    .caps = hd21e_caps,
+    .configure = hd21e_configure,
+    .profile_get = hd21e_profile_get,
+    .get_phy = hd21e_get_phy,
+    .submit_tx = hd21e_submit_tx,
+    .open_rx = hd21e_open_rx,
+    .set_power_policy = hd21e_set_power_policy,
+    .idle_until = hd21e_idle_until,
+    .get_power_stats = hd21e_get_power_stats,
+    .step = hd21e_step,
+    .take_event = hd21e_take_event,
+    .stop = hd21e_stop
+};
+
+/**
+ * @brief 绑定 H21E 设备实例。
+ * @param[in,out] dev 设备。
+ * @param[in] config 配置。
+ * @param[in,out] data 运行数据。
+ * @return OK 或 EINVAL。
+ */
+status_t hd21e_bind(radio_dev_t *dev, const hd21e_config_t *config, hd21e_data_t *data)
+{
+    if (dev == NULL || config == NULL || data == NULL ||
+        config->node < 1U || config->node > HD21E_NODE_MAX ||
+        config->session == 0U ||
+        config->io.send == NULL || config->io.read == NULL ||
+        config->io.wake == NULL || config->io.ready == NULL ||
+        config->io.reset == NULL || config->io.now_us == NULL ||
+        config->io.delay_us == NULL) {
+        return EINVAL;
+    }
+
+    if (dev->name == NULL) {
+        dev->name = "h21e";
+    }
+
+    dev->config = config;
+    dev->data = data;
+    dev->api = &s_hd21e_ops;
+    dev->ready = false;
+    return OK;
+}
