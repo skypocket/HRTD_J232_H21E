@@ -58,7 +58,7 @@ typedef struct {
     uint8_t destination;     /**< 目的地址，0xFF 表示广播。 */
     uint16_t message_id;     /**< 逻辑消息编号。 */
     const uint8_t *data;     /**< 业务消息正文。 */
-    uint16_t length;         /**< 消息字节数，28 至 256。 */
+    uint16_t length;         /**< 消息字节数，12 至 256。 */
 } hd21e_msg_t;
 
 /** @brief 从 SDK 回调提交的接收事件。 */

@@ -8,11 +8,11 @@ try {
     if ($LASTEXITCODE) { throw 'Host test compilation failed' }
     & $out
     if ($LASTEXITCODE) { throw 'Host acquisition tests failed' }
-    $authOut = Join-Path $PSScriptRoot '../build/test_auth.exe'
-    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I protocol -I third_party/mbedtls/include tests/test_auth.c protocol/auth.c protocol/auth_mbedtls.c third_party/mbedtls/library/sha256.c third_party/mbedtls/library/platform_util.c -lbcrypt -o $authOut
-    if ($LASTEXITCODE) { throw 'Host authentication test compilation failed' }
-    & $authOut
-    if ($LASTEXITCODE) { throw 'Host authentication tests failed' }
+    $frameOut = Join-Path $PSScriptRoot '../build/test_business_frame.exe'
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I protocol tests/test_business_frame.c protocol/business_frame.c -o $frameOut
+    if ($LASTEXITCODE) { throw 'Host business frame test compilation failed' }
+    & $frameOut
+    if ($LASTEXITCODE) { throw 'Host business frame tests failed' }
     $linkOut = Join-Path $PSScriptRoot '../build/test_mcu_h21e.exe'
     gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I . -I tests/fakes -I app -I bsp -I device -I ../HRTD_J232_Common tests/test_mcu_h21e.c app/mcu_h21e.c ../HRTD_J232_Common/h21e_wire.c -o $linkOut
     if ($LASTEXITCODE) { throw 'Host MCU H21E link test compilation failed' }
@@ -34,7 +34,7 @@ try {
     & $deviceOut
     if ($LASTEXITCODE) { throw 'Host H21E device tests failed' }
     $ledgerOut = Join-Path $PSScriptRoot '../build/test_priv_ledger.exe'
-    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I . -I protocol -I device tests/test_priv_ledger.c protocol/priv_ledger.c protocol/auth.c -o $ledgerOut
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I . -I protocol -I device tests/test_priv_ledger.c protocol/priv_ledger.c protocol/business_frame.c -o $ledgerOut
     if ($LASTEXITCODE) { throw 'Host private ledger test compilation failed' }
     & $ledgerOut
     if ($LASTEXITCODE) { throw 'Host private ledger tests failed' }
@@ -49,7 +49,7 @@ try {
     & $paramsOut
     if ($LASTEXITCODE) { throw 'Host params tests failed' }
     $businessOut = Join-Path $PSScriptRoot '../build/test_acq_business.exe'
-    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I . -I app -I protocol -I middleware -I device -I ../HRTD_J232_Common tests/test_acq_business.c app/acq_business.c protocol/priv_ledger.c protocol/auth.c -o $businessOut
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I . -I app -I protocol -I middleware -I device -I ../HRTD_J232_Common tests/test_acq_business.c app/acq_business.c protocol/priv_ledger.c protocol/business_frame.c -o $businessOut
     if ($LASTEXITCODE) { throw 'Host business test compilation failed' }
     & $businessOut
     if ($LASTEXITCODE) { throw 'Host business tests failed' }

@@ -57,9 +57,9 @@ $controls = $cads.SelectSingleNode('VariousControls')
 Set-ProjectValue $controls 'MiscControls' '-std=c11 -Wall -Wextra -Werror -DCONFIG_DEBUG_SHELL=1 -DCONFIG_TEST_WIRED_PPS=1'
 $paths = @($controls.IncludePath -split ';') + @(
     '..', '../app', '../bsp', '../bsp/drivers', '../bsp/os', '../protocol', '../middleware', '../device', '../debug',
-    '../third_party/mbedtls/include', '../../HRTD_J232_Common'
+    '../../HRTD_J232_Common'
 )
-Set-ProjectValue $controls 'IncludePath' (($paths | Where-Object { $_ } | Select-Object -Unique) -join ';')
+Set-ProjectValue $controls 'IncludePath' (($paths | Where-Object { $_ -and $_ -notmatch 'third_party/mbedtls' } | Select-Object -Unique) -join ';')
 
 $linker = $option.SelectSingleNode('TargetArmAds/LDads')
 Set-ProjectValue $linker 'umfTarg' '0'
@@ -73,15 +73,13 @@ $appGroups = [ordered]@{
     'HRTD-J232/BSP services' = @('../bsp/sampling.c', '../bsp/uart6_dma.c',
                                '../bsp/os/os_f407.c', '../bsp/hd21e_f407.c',
                                '../bsp/drivers/hd21e.c')
-    'HRTD-J232/Protocol' = @('../protocol/slot.c', '../protocol/wired_pps.c', '../protocol/auth.c',
-                           '../protocol/priv_ledger.c',
-                           '../protocol/auth_mbedtls.c', '../../HRTD_J232_Common/h21e_wire.c')
+    'HRTD-J232/Protocol' = @('../protocol/slot.c', '../protocol/wired_pps.c',
+                           '../protocol/business_frame.c',
+                           '../protocol/priv_ledger.c', '../../HRTD_J232_Common/h21e_wire.c')
     'HRTD-J232/Middleware' = @('../middleware/message_queue.c', '../middleware/pool.c',
                                 '../middleware/radio_io.c', '../middleware/flash_map.c',
                                 '../middleware/store.c', '../middleware/params.c')
     'HRTD-J232/Debug' = @('../debug/debug_shell.c')
-    'ThirdParty/mbedTLS' = @('../third_party/mbedtls/library/sha256.c',
-                            '../third_party/mbedtls/library/platform_util.c')
 }
 $groups = $target.SelectSingleNode('Groups')
 foreach ($name in $appGroups.Keys) {
@@ -106,7 +104,8 @@ foreach ($name in $appGroups.Keys) {
 
 $obsolete = @(
     '../bsp/cmt_bus.c', '../protocol/cmt_frame.c', '../bsp/drivers/cmt2300a.c',
-    '../app/mcu_h21e.c'
+    '../app/mcu_h21e.c', '../protocol/auth.c', '../protocol/auth_mbedtls.c',
+    '../third_party/mbedtls/library/sha256.c', '../third_party/mbedtls/library/platform_util.c'
 )
 foreach ($group in @($groups.SelectNodes('Group'))) {
     foreach ($file in @($group.SelectNodes('Files/File'))) {

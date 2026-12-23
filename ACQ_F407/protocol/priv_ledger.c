@@ -2,7 +2,7 @@
  * @file priv_ledger.c
  * @brief 私有协议重放窗口和事务台账实现
  * @details 每个对端使用 32 位滑动窗口拒绝重复计数器，事务表只保留有限槽位。
- *          接收路径先完成认证，再登记事务，业务执行后写回结果。
+ *          接收路径先解析消息，再登记事务，业务执行后写回结果。
  * @version 0.1.0
  * @date 2026-12-16
  * @author HRTD-J232 开发组
@@ -214,7 +214,7 @@ void priv_ledger_expire(priv_ledger_t *ledger, uint64_t now_us)
 /**
  * @brief 滑动窗口检查并登记接收计数器。
  * @param[in,out] replay 对端窗口。
- * @param[in] counter 32 位认证计数器。
+ * @param[in] counter 32 位消息计数器。
  * @return 首次接收或窗口内新计数器为 true。
  * @note 使用有符号差值处理 32 位回绕；旧于窗口前 31 个计数的值直接拒绝。
  */
@@ -262,39 +262,35 @@ bool priv_replay_check(priv_replay_t *replay, uint32_t counter)
 }
 
 /**
- * @brief 认证后登记接收事务，重放或重复事务返回 EAGAIN。
+ * @brief 解析后登记接收事务，重放或重复事务返回 EAGAIN。
  * @param[in,out] ledger 台账对象。
- * @param[in] context 认证上下文。
- * @param[in] address 对端地址和消息编号。
- * @param[in] key 本方向业务密钥。
+ * @param[in] peer 来源对端地址。
  * @param[in] bytes 完整业务消息。
  * @param[in] length 消息字节数。
  * @param[in] now_us 当前时间。
  * @param[in] deadline_us 事务保留期限。
  * @param[out] message 首次登记时写入解析结果。
- * @return OK、EAUTH、EAGAIN、EBUSY 或 EINVAL。
+ * @return OK、EAGAIN、EBUSY 或 EINVAL。
  * @note 在消费重放窗口之前先确认有空闲事务槽，避免表满时永久丢失该计数器。
  */
-status_t priv_ledger_accept(priv_ledger_t *ledger, const auth_context_t *context,
-                            const auth_address_t *address, const uint8_t *key,
+status_t priv_ledger_accept(priv_ledger_t *ledger, uint8_t peer,
                             const uint8_t *bytes, size_t length, uint64_t now_us,
-                            uint64_t deadline_us, auth_message_t *message)
+                            uint64_t deadline_us, business_message_t *message)
 {
     (void)now_us;
 
-    if (ledger == NULL || context == NULL || address == NULL ||
-        key == NULL || bytes == NULL || message == NULL ||
-        address->source >= PRIV_LEDGER_PEER_COUNT) {
+    if (ledger == NULL || bytes == NULL || message == NULL ||
+        peer >= PRIV_LEDGER_PEER_COUNT) {
         return EINVAL;
     }
 
-    auth_message_t parsed;
+    business_message_t parsed;
 
-    if (!auth_verify_message(context, address, key, bytes, length, &parsed)) {
-        return EAUTH;
+    if (!business_message_parse(bytes, length, &parsed)) {
+        return EINVAL;
     }
 
-    if (find_slot(ledger, address->source, parsed.transaction) != PRIV_LEDGER_TXN_COUNT) {
+    if (find_slot(ledger, peer, parsed.transaction) != PRIV_LEDGER_TXN_COUNT) {
         return EAGAIN;
     }
 
@@ -302,11 +298,11 @@ status_t priv_ledger_accept(priv_ledger_t *ledger, const auth_context_t *context
         return EBUSY;
     }
 
-    if (!priv_replay_check(&ledger->replay[address->source], parsed.counter)) {
+    if (!priv_replay_check(&ledger->replay[peer], parsed.counter)) {
         return EAGAIN;
     }
 
-    status_t status = priv_ledger_begin_tx(ledger, address->source, parsed.opcode,
+    status_t status = priv_ledger_begin_tx(ledger, peer, parsed.opcode,
                                            parsed.transaction, deadline_us);
 
     if (status != OK) {

@@ -20,7 +20,7 @@ enum {
     H21E_UART_HEADER = 8,
     H21E_CRC_SIZE = 4,
     H21E_SLE_HEADER = 16,
-    H21E_BUSINESS_MIN = 28,
+    H21E_BUSINESS_MIN = 12, /**< 最短业务消息头，不含任何 MAC 标签。 */
     H21E_BUSINESS_MAX = 256,
     H21E_TX_HEADER = 12,
     H21E_RX_HEADER = 8,
@@ -29,7 +29,7 @@ enum {
     H21E_UART_FRAME_MAX = H21E_UART_RAW_MAX + H21E_UART_RAW_MAX / 254 + 2,
     H21E_SLE_FRAME_MAX = H21E_SLE_HEADER + H21E_BUSINESS_MAX + H21E_CRC_SIZE,
     H21E_DATA_TX = 0x10,
-    H21E_COMPACT_TX = 0x11, /**< 主控到 Client，正文为已认证的紧凑广播原字节。 */
+    H21E_COMPACT_TX = 0x11, /**< 主控到 Client，正文为紧凑广播原字节。 */
     H21E_WINDOW_SET = 0x12,
     H21E_PPS_START = 0x13, /**< 主控到 Client，预约有线 PPS 输出。 */
     H21E_PPS_STOP = 0x14,  /**< 主控到 Client，停止有线 PPS 输出。 */

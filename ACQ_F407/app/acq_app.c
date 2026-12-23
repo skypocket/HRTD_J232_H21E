@@ -11,8 +11,7 @@
  */
 #include "acq_app.h"
 #include "acq_business.h"
-#include "auth.h"
-#include "auth_mbedtls.h"
+#include "business_frame.h"
 #include "bench_record.h"
 #include "debug_shell.h"
 #include "hd21e_f407.h"
@@ -30,7 +29,7 @@
 
 /** @brief 单实例故障记录，由主线程写入，供调试器和台架读取。 */
 static bench_record_t s_bench_record;
-static acq_business_t s_business; /**< 接收业务认证、事务和应答状态。 */
+static acq_business_t s_business; /**< 接收业务解析、事务和应答状态。 */
 static status_led_t s_status_led; /**< 主循环独占的用户灯状态。 */
 static uint32_t s_led_update_ms;  /**< 最近一次刷新用户灯的 HAL 毫秒节拍。 */
 
@@ -46,7 +45,8 @@ enum {
 
 static wired_pps_t s_wired_pps; /**< 主循环独占的台架 PPS 秒号关联。 */
 static slot_t s_wired_slots;   /**< 使用 TIM2 本地微秒坐标的时隙状态。 */
-static uint8_t s_plan_tag[AUTH_TAG_BYTES]; /**< 本轮首个已认证计划的组标签。 */
+static uint8_t s_plan_frame[BUSINESS_PLAN_UPLOAD_SIZE]; /**< 本轮首个计划的原始字段。 */
+static uint8_t s_plan_length;               /**< 已保存计划字段的字节数。 */
 static bool s_plan_conflict;              /**< 同轮收到冲突计划后保持闭锁至换轮。 */
 
 /**
@@ -101,7 +101,7 @@ static void service_wired_pps(void)
 }
 
 /**
- * @brief 验证计划的会话、共同秒与组标签，再安装扩展无线窗口。
+ * @brief 解析计划的会话、共同秒、模式和掩码，再安装扩展无线窗口。
  * @param[in] rx 非空的 COMPACT_RX 视图，只在池块归还前借用。
  * @note 测试构建使用设计向量的组密钥，冲突计划撤销本轮授权，等待下一 PPS。
  */
@@ -117,24 +117,19 @@ static void accept_bench_plan(const io_rx_t *rx)
         return;
     }
 
-    uint8_t group_key[AUTH_KEY_BYTES];
-    for (size_t i = 0; i < sizeof(group_key); ++i) {
-        group_key[i] = (uint8_t)i;
-    }
-    const auth_context_t context = {
-        .network = s_business.cfg.network, .session = 0x1234U,
-        .time_domain = s_wired_pps.time_domain, .round = s_wired_slots.round,
-        .node = s_business.cfg.node, .hmac = s_business.cfg.hmac
+    const business_context_t context = {
+        .session = 0x1234U, .time_domain = s_wired_pps.time_domain,
+        .round = s_wired_slots.round, .node = s_business.cfg.node
     };
     const uint8_t *bytes = rx->data + window_header;
     size_t length = rx->len - window_header;
-    auth_plan_t plan = { 0 };
-    if (!auth_verify_plan(&context, group_key, s_business.key, bytes, length, &plan)) {
+    business_plan_t plan = { 0 };
+    if (!business_plan_parse(&context, bytes, length, &plan)) {
         return;
     }
-    const uint8_t *tag = bytes + length - AUTH_TAG_BYTES;
     if (s_wired_slots.plan.valid) {
-        s_plan_conflict = memcmp(s_plan_tag, tag, sizeof(s_plan_tag)) != 0;
+        s_plan_conflict = s_plan_length != (uint8_t)length ||
+                          memcmp(s_plan_frame, bytes, length) != 0;
         s_wired_slots.plan.valid = !s_plan_conflict;
         return;
     }
@@ -144,7 +139,8 @@ static void accept_bench_plan(const io_rx_t *rx)
         .lease_id = plan.lease_id, .upload_authorized = plan.upload_authorized, .valid = true
     };
     if (slot_apply_downlink_plan(&s_wired_slots, &request) == OK) {
-        memcpy(s_plan_tag, tag, sizeof(s_plan_tag));
+        memcpy(s_plan_frame, bytes, length);
+        s_plan_length = (uint8_t)length;
     }
 }
 #endif
@@ -347,10 +343,10 @@ static void shell_put_le32(uint8_t *dst, uint32_t value)
 }
 
 /**
- * @brief 构造一帧带认证标签的故障消息并安排到当前 H21E 窗口。
+ * @brief 构造一帧故障消息并安排到当前 H21E 窗口。
  * @param[in] context 未使用的 Shell 上下文。
  * @return 窗口和业务消息均已受理时返回 OK。
- * @note 使用固定的台架密钥和节点 1 身份，仅用于链路验证；不是生产入网配置。
+ * @note 使用固定节点 1 身份，仅用于链路验证；不是生产配置。
  */
 static status_t shell_h21e_send(void *context)
 {
@@ -359,30 +355,11 @@ static status_t shell_h21e_send(void *context)
         return EAGAIN;
     }
 
-    uint8_t key[AUTH_KEY_BYTES];
     uint8_t body[18] = { 0 };
-    uint8_t message[AUTH_MESSAGE_MAX];
+    uint8_t message[BUSINESS_MESSAGE_MAX];
     size_t message_length = 0U;
-    const auth_context_t auth = {
-        .network = 0x01020304U,
-        .session = 0x1234U,
-        .time_domain = 2U,
-        .round = 0U,
-        .node = 1U,
-        .hmac = auth_mbedtls_hmac
-    };
     uint64_t now_us = sampling_now_us();
     uint32_t txn = acq_business_next_uplink(&s_business);
-
-    auth_address_t address = {
-        .source = 1U,
-        .destination = 0U,
-        .message_id = (uint16_t)txn
-    };
-
-    for (size_t i = 0U; i < sizeof(key); ++i) {
-        key[i] = 1U;
-    }
 
     shell_put_le32(body, 1U);
     shell_put_le16(body + 4U, 2U);
@@ -391,9 +368,8 @@ static status_t shell_h21e_send(void *context)
         return EBUSY;
     }
 
-    if (!auth_sign_message(&auth, &address, key, 0x10U, txn, txn, body,
-                           (uint16_t)sizeof(body), message, sizeof(message),
-                           &message_length)) {
+    if (!business_message_encode(0x10U, txn, txn, body, (uint16_t)sizeof(body),
+                                 message, sizeof(message), &message_length)) {
         (void)priv_ledger_complete(&s_ledger, 0U, txn, 1U, 0U, 0U);
         return EIO;
     }
@@ -430,7 +406,7 @@ static status_t shell_h21e_send(void *context)
 #endif
 
 /**
- * @brief 为签名应答选择上行期限并提交控制队列。
+ * @brief 为业务应答选择上行期限并提交控制队列。
  * @param[in] context 未使用。
  * @param[in] frame 完整消息，由中间件复制，回调返回后可复用。
  * @param[in] length 消息长度。
@@ -458,23 +434,13 @@ static status_t business_send(void *context, const uint8_t *frame, size_t length
 }
 
 /**
- * @brief 用台架节点身份和密钥初始化业务接收实例。
- * @note 当前使用节点 1、网络 0x01020304、时间域 2 和 32 个 1 字节密钥。
+ * @brief 用台架节点身份初始化业务接收实例。
+ * @note 当前使用节点 1。
  */
 static void business_init(void)
 {
-    uint8_t key[AUTH_KEY_BYTES];
-
-    for (size_t i = 0U; i < sizeof(key); ++i) {
-        key[i] = 1U;
-    }
-
     const acq_business_cfg_t cfg = {
-        .network = 0x01020304U,
-        .time_domain = 2U,
         .node = 1U,
-        .key = key,
-        .hmac = auth_mbedtls_hmac,
 #if CONFIG_TEST_WIRED_PPS
         .arm_pps = arm_wired_pps
 #endif
@@ -528,7 +494,7 @@ static void radio_init_device(void)
 
 #if CONFIG_TEST_WIRED_PPS
 /**
- * @brief 每 10 秒在已锁定的本机固定上行槽安排一条认证 STATUS。
+ * @brief 每 10 秒在已锁定的本机固定上行槽安排一条 STATUS。
  * @param[in] now_us 当前 TIM2 微秒，与 PPS 捕获和发送窗口共用时基。
  * @note 使用低优先级数据队列。台架未接入参数版本、健康标志和业务待办计数时，字段保留为零。
  */
@@ -552,22 +518,16 @@ static void service_periodic_status(uint64_t now_us)
     const uint8_t body[13] = { (uint8_t)uptime, (uint8_t)(uptime >> 8U),
         (uint8_t)(uptime >> 16U), (uint8_t)(uptime >> 24U), 1U };
     uint32_t sequence = acq_business_next_uplink(&s_business);
-    const auth_context_t auth = {
-        .network = s_business.cfg.network, .session = 0x1234U,
-        .time_domain = s_wired_pps.time_domain, .node = s_business.cfg.node,
-        .hmac = s_business.cfg.hmac
-    };
-    const auth_address_t address = { .source = auth.node, .destination = 0U, .message_id = (uint16_t)sequence };
     const radio_tx_meta_t meta = {
-        .session = auth.session, .source = address.source, .destination = address.destination,
-        .message_id = address.message_id
+        .session = 0x1234U, .source = s_business.cfg.node, .destination = 0U,
+        .message_id = (uint16_t)sequence
     };
-    uint8_t frame[AUTH_MESSAGE_MAX];
+    uint8_t frame[BUSINESS_MESSAGE_MAX];
     size_t length = 0U;
     uint32_t token = 0U;
 
-    if (auth_sign_message(&auth, &address, s_business.key, 0x11U, sequence, sequence, body,
-                          sizeof(body), frame, sizeof(frame), &length) &&
+    if (business_message_encode(0x11U, sequence, sequence, body, (uint16_t)sizeof(body),
+                                frame, sizeof(frame), &length) &&
         radio_io_tx_meta(&s_io, frame, length, IO_CLASS_DATA, &due, &meta, &token) == OK) {
         next_report_us = now_us + 10000000U;
     }

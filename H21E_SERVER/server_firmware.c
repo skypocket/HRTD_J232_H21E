@@ -48,7 +48,7 @@ static hd21e_server_t s_server;       /**< 采集侧唯一角色状态。 */
 static firmware_platform_t s_platform;/**< 平台回调上下文。 */
 static EVENT_CB_S s_work_event;       /**< 收发、链路及 WAKE 共同唤醒的 LiteOS 事件。 */
 static volatile bool s_power_ready;  /**< 唤醒源和深睡回调均已安装时才允许撤销否决票。 */
-static volatile bool s_uart_rearm;    /**< 深睡准备回调置位，任务重建原始 RX DMA 后清零。 */
+static volatile bool s_uart_rearm;    /**< 深睡准备回调置位，任务恢复 UART 后清零。 */
 static uint64_t s_sleep_earliest_us;  /**< READY 下降后留给 UART IDLE 回调交付尾部的截止点。 */
 
 #if defined(CONFIG_HRTD_J232_SERVER_PERIODIC_DIAG)
@@ -161,16 +161,15 @@ static void platform_wake_irq(uint8_t channel)
 }
 
 /**
- * @brief SDK 开始深睡准备时标记业务 UART 的原始 DMA 接收需要重建。
+ * @brief 深睡前标记 UART 需要恢复。
  * @param[in] arg SDK 设备回调参数，本回调不使用。
- * @return SDK 结束当前原始 DMA 接收通道的结果。
- * @note 深睡前释放 LLI 和 DMA 请求线占用；否则仅重置 DMA 寄存器会留下软件占用。
+ * @return Server 使用 FIFO 中断接收，无 RX DMA 通道需要释放。
  */
 static errcode_t platform_mark_uart_rearm(uintptr_t arg)
 {
     (void)arg;
     s_uart_rearm = true;
-    return uapi_uart_recv_raw_data_end_transfer(UART_BUS_0);
+    return ERRCODE_SUCC;
 }
 
 /**
@@ -198,7 +197,7 @@ static void platform_power_start(void)
 }
 
 /**
- * @brief 在 UART 或 READY 使用前恢复深睡后被 SDK 重置的原始 DMA 通道。
+ * @brief 在拉高 READY 前恢复 UART 接收回调和发送配置。
  * @return 成功恢复或无需恢复时为 true。
  */
 bool h21e_fw_server_restore_io(void)

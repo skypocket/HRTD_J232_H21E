@@ -195,7 +195,7 @@ int main(void)
     assert(hd21e_server_take_report(&server, &report) == OK);
     assert(report.type == H21E_WINDOW_STATE && report.payload[5] == 1U);
 
-    uint8_t message[28];
+    uint8_t message[12];
     memset(message, 0x5AU, sizeof(message));
     const hd21e_msg_t msg = {
         .session = 0x1234U,

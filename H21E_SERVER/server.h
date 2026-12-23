@@ -132,7 +132,7 @@ bool server_receive_value(h21e_server_t *server, uint32_t now_us,
  * @param[in] now_us 空口收齐时的微秒计数。
  * @param[in] frame 已验证发送方地址的广播数据项。
  * @param[in] length 广播数据项长度。
- * @param[out] report 收齐时写入 DATA_RX，业务认证由 MCU 完成。
+ * @param[out] report 收齐时写入 DATA_RX，业务校验由 MCU 完成。
  * @return 是否产生完整 UART 记录。仅由事件泵调用。
  */
 bool server_receive_broadcast(h21e_server_t *server, uint32_t now_us,

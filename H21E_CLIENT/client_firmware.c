@@ -18,7 +18,6 @@
 #include "h21e_fw_uart.h"
 
 #include "tcxo.h"
-#include "sha256/sha256.h"
 
 #include <string.h>
 
@@ -30,8 +29,7 @@ enum {
     CLIENT_IDLE_PLAN_START_US = 660000U,
     CLIENT_PLAN_END_US = 700000U,
     CLIENT_PLAN_KIND = 0x11U,
-    CLIENT_PLAN_PREFIX_SIZE = 8U,
-    CLIENT_PLAN_TAG_SIZE = 16U
+    CLIENT_PLAN_SIZE = 8U
 };
 
 static hd21e_client_t s_client; /**< 汇集侧唯一角色状态。 */
@@ -39,7 +37,7 @@ static hd21e_pps_t s_pps;       /**< 角色任务驱动的 PPS 状态与首沿�
 static uint64_t s_epoch_base_us;/**< 本地相对秒起点。 */
 static uint32_t s_epoch_second; /**< 本地相对秒号。 */
 static bool s_epoch_valid;      /**< 是否已经建立台架时基。 */
-static bool s_shell_mode = true;/**< 默认调试 Shell/AT 模式；false 为 H21E 二进制透传。 */
+static _Atomic bool s_shell_mode = true; /**< 角色任务切换模式，SDK 日志任务和中断只读。 */
 static bool s_skip_lf;          /**< 跳过 CRLF 中 CR 后面的 LF。 */
 static char s_shell_line[96];   /**< 文本命令行缓冲。 */
 static size_t s_shell_length;   /**< 当前行字节数。 */
@@ -504,6 +502,12 @@ static void client_pps_stop(bool at)
     }
 }
 
+/** @brief 覆盖 LiteOS 的弱钩子。DATA 模式下 UART0 只发送 H21E 帧。 */
+bool osal_printk_control(void)
+{
+    return s_shell_mode;
+}
+
 /**
  * @brief 切换到 H21E 二进制透传模式并生成 BOOT 报告。
  * @param[out] report 生成上电 BOOT 记录。
@@ -730,41 +734,6 @@ static timing_epoch_t local_epoch(uint64_t now_us)
 }
 
 /**
- * @brief 按 H21E_PLAN_V1 的网络、时域和前缀计算台架计划的组标签。
- * @param[in,out] plan 已填好 8 字节计划前缀，函数在其后写入 16 字节 HMAC 标签。
- * @param[in] domain 当前 PPS 的时间域。
- */
-static void sign_idle_plan(h21e_record_t *plan, uint16_t domain)
-{
-    static const uint8_t label[] = "H21E_PLAN_V1";
-    const uint8_t network_domain[] = { 4U, 3U, 2U, 1U, (uint8_t)domain, (uint8_t)(domain >> 8U) };
-    uint8_t pad[SHA256_BUFFER_BYTES];
-    uint8_t digest[SHA256_HASH_SIZE];
-    sha256_context_t sha;
-
-    /* 使用与 F407 台架验签一致的 32 字节组测试密钥。 */
-    memset(pad, 0x36, sizeof(pad));
-    for (size_t i = 0U; i < SHA256_HASH_SIZE; ++i) {
-        pad[i] ^= (uint8_t)i;
-    }
-    sha256_init(&sha);
-    SHA256Update(&sha, pad, sizeof(pad));
-    SHA256Update(&sha, label, sizeof(label) - 1U);
-    SHA256Update(&sha, network_domain, sizeof(network_domain));
-    SHA256Update(&sha, plan->payload, CLIENT_PLAN_PREFIX_SIZE);
-    sha256_final(&sha, digest, sizeof(digest));
-
-    for (size_t i = 0U; i < sizeof(pad); ++i) {
-        pad[i] ^= 0x36U ^ 0x5CU;
-    }
-    sha256_init(&sha);
-    SHA256Update(&sha, pad, sizeof(pad));
-    SHA256Update(&sha, digest, sizeof(digest));
-    sha256_final(&sha, digest, sizeof(digest));
-    memcpy(plan->payload + CLIENT_PLAN_PREFIX_SIZE, digest, CLIENT_PLAN_TAG_SIZE);
-}
-
-/**
  * @brief 提交紧凑广播，并防止同一计划窗提交两份互斥的计划。
  * @param[in] record 待发送的紧凑广播载荷。
  * @param[in] until_us 当前子窗的 TCXO 截止时间。
@@ -800,7 +769,7 @@ static void service_idle_plan(const timing_epoch_t *epoch, uint64_t now_us)
     }
 
     h21e_record_t plan = {
-        .type = H21E_COMPACT_TX, .length = CLIENT_PLAN_PREFIX_SIZE + CLIENT_PLAN_TAG_SIZE,
+        .type = H21E_COMPACT_TX, .length = CLIENT_PLAN_SIZE,
         .payload = { CLIENT_PLAN_KIND, 0x34U, 0x12U, (uint8_t)epoch->second,
             (uint8_t)(epoch->second >> 8U), (uint8_t)(epoch->second >> 16U),
             (uint8_t)(epoch->second >> 24U), 0U }
@@ -809,7 +778,6 @@ static void service_idle_plan(const timing_epoch_t *epoch, uint64_t now_us)
     s_idle_attempt_until_us = until_us;
     s_idle_last_second = epoch->second;
     s_idle_last_offset_us = (uint32_t)(now_us - epoch->pps_mono_us);
-    sign_idle_plan(&plan, epoch->time_domain);
     if (submit_compact_once(&plan, until_us)) {
         ++s_idle_plans_sent;
     }

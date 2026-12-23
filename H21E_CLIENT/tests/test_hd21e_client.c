@@ -137,14 +137,14 @@ static uint64_t fake_pps_now(void *context)
 
 /**
  * @brief 验证紧凑计划未经 SSAP 分包便交给非连接广播出口。
- * @param[in] request 非空 24 字节本轮计划，保留上位机的 token。
+ * @param[in] request 非空 8 字节本轮计划，保留上位机的 token。
  * @param[in] until_us 本轮计划子窗结束的微秒。
  * @return true，表示替身接受整条广播。
  */
 static bool fake_compact_send(const h21e_record_t *request, uint64_t until_us)
 {
     assert(request->type == H21E_COMPACT_TX && request->token == 18U);
-    assert(request->length == 24U && request->payload[0] == 0x11U);
+    assert(request->length == 8U && request->payload[0] == 0x11U);
     assert(until_us == 1701000U);
     return true;
 }
@@ -174,7 +174,7 @@ static status_t feed_record(hd21e_client_t *client, const h21e_record_t *request
  */
 static void test_compact_schedule(hd21e_client_t *client)
 {
-    const h21e_record_t plan = { .type = H21E_COMPACT_TX, .token = 18U, .length = 24U,
+    const h21e_record_t plan = { .type = H21E_COMPACT_TX, .token = 18U, .length = 8U,
                                  .payload = { 0x11U, 0x34U, 0x12U, 42U, 0U, 0U, 0U, 0U } };
     const timing_epoch_t epoch = {
         .second = 42U, .phase_valid = true, .second_valid = true, .pps_mono_us = 1001000U

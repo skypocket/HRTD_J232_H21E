@@ -1,7 +1,7 @@
 /**
  * @file priv_ledger.h
  * @brief 私有协议重放窗口与事务台账
- * @details 独立于无线设备，保存每个对端的 32 位认证计数器窗口和有限事务表。
+ * @details 独立于无线设备，保存每个对端的 32 位消息计数器窗口和有限事务表。
  *          接收路径先检查重放再登记事务，同一命令只允许业务执行一次；发送路径
  *          记录在途事务并接收完成结果。
  * @version 0.1.0
@@ -14,7 +14,7 @@
 #ifndef PRIV_LEDGER_H
 #define PRIV_LEDGER_H
 
-#include "auth.h"
+#include "business_frame.h"
 #include "device/status.h"
 
 #include <stdbool.h>
@@ -27,7 +27,7 @@ enum {
     PRIV_LEDGER_REPLAY_BITS = 32  /**< 每个对端的计数器窗口宽度。 */
 };
 
-/** @brief 单个对端的认证计数器窗口。 */
+/** @brief 单个对端的消息计数器窗口。 */
 typedef struct {
     bool initialized;  /**< 是否已经收到过该对端的有效计数器。 */
     uint32_t highest;  /**< 窗口内已接受的最大计数器。 */
@@ -118,33 +118,29 @@ void priv_ledger_expire(priv_ledger_t *ledger, uint64_t now_us);
 /**
  * @brief 检查并登记一个接收计数器。
  * @param[in,out] replay 对端重放窗口。
- * @param[in] counter 认证头中的 32 位计数器。
+ * @param[in] counter 业务头中的 32 位计数器。
  * @return 新计数器或窗口内未见计数器为 true；重复或过旧为 false。
  * @note 窗口是 32 位；当新计数器比窗口最大者超前超过 31 时，旧位全部清空。
  */
 bool priv_replay_check(priv_replay_t *replay, uint32_t counter);
 
 /**
- * @brief 验证消息认证并在接收事务表中登记，阻止同事务重复执行。
+ * @brief 解析业务消息并在接收事务表中登记，阻止同事务重复执行。
  * @param[in,out] ledger 台账对象。
- * @param[in] context 认证上下文和 HMAC 提供者。
- * @param[in] address 传输层地址和逻辑消息号。
- * @param[in] key 本方向业务密钥。
+ * @param[in] peer 来源对端地址，范围 0 至 3。
  * @param[in] bytes 完整业务消息。
  * @param[in] length 消息字节数。
  * @param[in] now_us 当前本地时间。
  * @param[in] deadline_us 事务保留期限。
- * @param[out] message 认证成功且事务首次登记时写入解析结果。
- * @retval OK 已认证并登记事务。
- * @retval EAUTH 标签、格式或地址关联失败。
+ * @param[out] message 格式合法且事务首次登记时写入解析结果。
+ * @retval OK 已解析并登记事务。
+ * @retval EINVAL 消息格式、长度或对端地址非法。
  * @retval EAGAIN 重放、窗口外旧计数器或重复事务。
  * @retval EBUSY 事务表已满。
- * @retval EINVAL 参数或对端地址非法。
  * @note 返回 OK 后调用方必须执行一次业务，并用 priv_ledger_complete() 写入结果。
  */
-status_t priv_ledger_accept(priv_ledger_t *ledger, const auth_context_t *context,
-                            const auth_address_t *address, const uint8_t *key,
+status_t priv_ledger_accept(priv_ledger_t *ledger, uint8_t peer,
                             const uint8_t *bytes, size_t length, uint64_t now_us,
-                            uint64_t deadline_us, auth_message_t *message);
+                            uint64_t deadline_us, business_message_t *message);
 
 #endif

@@ -141,6 +141,51 @@ static void test_server_submit(void)
     assert(link.segments == 1U);
 }
 
+/**
+ * @brief 验证 Server 接受新协议最短的 12 字节业务消息，不沿用旧 28 字节下限。
+ * @note 旧版长度检查会在这里把状态上报或空正文请求判为本地拒绝。
+ */
+static void test_server_min_business(void)
+{
+    h21e_server_t server = { 0 };
+    test_link_t link = { 0 };
+    const h21e_server_tx_t tx = { .sender = { &link, loop_connection, TEST_MTU_VALUE },
+                                  .now_us = 100U, .worst_us = 8U, .node = 1U };
+    h21e_record_t window = { .type = H21E_WINDOW_SET, .token = TEST_UART_TOKEN,
+                             .length = 13U,
+                             .payload = { 1, 0, 0, 0, SERVER_TX, 0, 0, 0, 0, 30, 0, 0, 0 } };
+    h21e_record_t request = { .type = H21E_DATA_TX, .token = TEST_UART_TOKEN,
+                              .length = H21E_TX_HEADER + H21E_BUSINESS_MIN };
+    h21e_record_t report;
+    uint8_t wire[H21E_UART_FRAME_MAX];
+
+    assert(!server_set_ready(&server, true, &report));
+    server_set_window(&server, &window, tx.now_us, &report);
+    assert(report.payload[5] == 0U);
+    assert(server_poll_window(&server, tx.now_us, SERVER_TX, &report));
+
+    request.payload[0] = 1U;
+    request.payload[4] = 0x34U;
+    request.payload[5] = 0x12U;
+    request.payload[6] = 1U;
+    request.payload[7] = 0U;
+    request.payload[8] = 2U;
+    request.payload[10] = (uint8_t)H21E_BUSINESS_MIN;
+    memset(request.payload + H21E_TX_HEADER, 0x5AU, H21E_BUSINESS_MIN);
+    size_t length = h21e_encode_uart(&request, wire);
+
+    for (size_t i = 0U; i < length; ++i) {
+        assert(server_receive_uart(&server, &tx, wire[i], &report) == (i + 1U == length));
+    }
+
+    assert(report.type == H21E_TX_RESULT && report.token == TEST_UART_TOKEN);
+    assert(report.payload[0] == 0U && report.payload[1] == H21E_TX_SUBMITTED);
+    assert(link.segments == 1U);
+    assert(link.received.length == H21E_RX_HEADER + H21E_BUSINESS_MIN);
+    assert(memcmp(link.received.payload + H21E_RX_HEADER,
+                  request.payload + H21E_TX_HEADER, H21E_BUSINESS_MIN) == 0);
+}
+
 /** @brief 验证目的连接独立、最长消息分段及重连后失效的旧代断链事件。 */
 static void test_client_route(void)
 {
@@ -175,10 +220,7 @@ static void test_client_route(void)
 static void test_window(void)
 {
     static const uint8_t plan[] = {
-        0x11, 0x34, 0x12, 0x2a, 0, 0, 0, 0x11, 5, 0, 0, 0,
-        0xf0, 0x25, 0xe6, 0x75, 0x92, 0x79, 0xec, 0x7c, 0xc2, 0x71, 0xff, 0x87,
-        0xfe, 0x53, 0xc9, 0x66, 0xe9, 0xe3, 0x49, 0x43, 0x5c, 0xe1, 0x5a, 0x94,
-        0x7e, 0xe1, 0x85, 0x65, 0x21, 0x8c, 0x96, 0xb2
+        0x11, 0x34, 0x12, 0x2a, 0, 0, 0, 0x11, 5, 0, 0, 0
     };
     h21e_server_t server = { 0 };
     h21e_record_t request = {
@@ -215,5 +257,6 @@ int main(void)
     test_client_route();
     test_window();
     test_server_submit();
+    test_server_min_business();
     return 0;
 }

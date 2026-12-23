@@ -1,7 +1,7 @@
 /**
  * @file h21e_fw_uart.c
- * @brief H2821E 原始 DMA 串口板级接入
- * @details UART0 使用 SDK 板级引脚配置，RX 数据由 DMA 空闲事件发布给角色任务。
+ * @brief H2821E 串口板级接入
+ * @details UART0 使用 SDK 板级引脚配置，Server 分批中断接收，Client 用 DMA 接收。
  * @version 0.1.0
  * @date 2026-12-16
  * @author OpenAI Codex（无员工工号）
@@ -38,12 +38,11 @@ static const uart_attr_t s_uart_attr = {
 };
 
 /**
- * @brief 把 SDK 空闲批次完整复制到事件环，队列溢出时记录缺口并丢弃本批。
- * @param[in] data SDK DMA 批次，回调退出后由 SDK 重用。
+ * @brief 把 SDK 接收批次完整复制到事件环，队列溢出时记录缺口并丢弃本批。
+ * @param[in] data SDK 接收批次，回调退出后由 SDK 重用。
  * @param[in] length 本批有效字节数。
- * @return true 使 SDK 继续接收下一批。
  */
-static bool enqueue_rx(uint8_t *data, uint32_t length)
+static void publish_rx(const uint8_t *data, uint32_t length)
 {
     unsigned int saved = osal_irq_lock();
 
@@ -64,8 +63,16 @@ static bool enqueue_rx(uint8_t *data, uint32_t length)
 #if defined(CONFIG_HRTD_J232_ROLE_SERVER)
     h21e_fw_server_notify();
 #endif
+}
+
+#if !defined(CONFIG_HRTD_J232_ROLE_SERVER)
+/** @brief Client 交付本次 DMA 数据并继续接收。 */
+static bool enqueue_rx(uint8_t *data, uint32_t length)
+{
+    publish_rx(data, length);
     return true;
 }
+#endif
 
 /**
  * @brief DMA 已经释放发送缓冲，后续任务仍确认 UART FIFO 可继续提交。
@@ -100,10 +107,50 @@ bool h21e_fw_uart_can_sleep(void)
 }
 #endif
 
+#if defined(CONFIG_HRTD_J232_ROLE_SERVER)
+/** @brief 每次 FIFO 中断交付已读字节，空闲中断交付尾部。线错误使当前半帧失效。 */
+static void server_rx_irq(const void *buffer, uint16_t length, bool error)
+{
+    if (error) {
+        unsigned int saved = osal_irq_lock();
+        s_head = 0U;
+        s_used = 0U;
+        s_gap = true;
+        osal_irq_restore(saved);
+        h21e_fw_server_notify();
+        return;
+    }
+    if (length != 0U) {
+        publish_rx(buffer, length);
+    }
+}
+
+/** @brief 避免短帧只等 RX DMA 空闲批次，发送仍由 DMA 完成。 */
+static bool server_uart_start(void)
+{
+    static uint8_t rx_fifo[64];
+    uart_buffer_config_t buffer = { .rx_buffer = rx_fifo, .rx_buffer_size = sizeof(rx_fifo) };
+    const uart_pin_config_t pins = { 0 };
+    const uart_extra_attr_t extra = {
+        .tx_dma_enable = true,
+        .tx_int_threshold = UART_FIFO_INT_TX_LEVEL_EQ_0_CHARACTER,
+        .rx_dma_enable = false,
+        .rx_int_threshold = UART_FIFO_INT_RX_LEVEL_1_4
+    };
+    if (uapi_uart_deinit(UART_BUS_0) != ERRCODE_SUCC ||
+        uapi_uart_init(UART_BUS_0, &pins, &s_uart_attr, &extra, &buffer) != ERRCODE_SUCC) {
+        return false;
+    }
+    /* 1 表示每次中断读到数据就交付。硬件中断门限仍为 FIFO 的 1/4。 */
+    return uapi_uart_register_rx_callback(UART_BUS_0, UART_RX_CONDITION_FULL_OR_SUFFICIENT_DATA_OR_IDLE,
+                                           1U, server_rx_irq) == ERRCODE_SUCC;
+}
+#endif
+
 /**
- * @brief 独占 UART0，按配置初始化控制口并启动 DMA 接收。
- * @return 引脚复用、DMA 初始化和波特率设置均成功时为 true。
- * @note SDK 的 uapi_uart_dma_recv_raw_data() 内部固定按 1 Mbit/s 做
+ * @brief 独占 UART0，按角色配置控制口和接收回调。
+ * @return 引脚复用、串口初始化和波特率设置均成功时为 true。
+ * @note Client 使用的 uapi_uart_dma_recv_raw_data() 内部固定按 1 Mbit/s 做
  *       uapi_uart_deinit + uapi_uart_init；必须先调用它，再写本模块属性，
  *       否则 115200 等配置会被其覆盖。这是此前 Shell 出现在 1 Mbit/s 的根因。
  *       Server 深睡恢复时须等待 SDK 重置 DMA 控制器后才重新调用。
@@ -115,7 +162,11 @@ bool h21e_fw_uart_start(void)
         return false;
     }
 
+#if defined(CONFIG_HRTD_J232_ROLE_SERVER)
+    if (!server_uart_start()) {
+#else
     if (uapi_uart_dma_recv_raw_data(UART_BUS_0, enqueue_rx) != ERRCODE_SUCC) {
+#endif
         return false;
     }
 

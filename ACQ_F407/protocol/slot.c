@@ -62,7 +62,7 @@ static slot_action_t planned_action(uint32_t offset, const slot_plan_t *plan)
  * @param[in] time_locked 可信共同时间有效位。
  * @param[in] round 当前共同秒。
  * @param[in] offset_us 相对捕获边沿的时间。
- * @param[in] plan 当前认证计划。
+ * @param[in] plan 当前已解析计划。
  * @return 节点可执行的单个动作。
  */
 slot_action_t slot_action(uint8_t node, bool time_locked, uint32_t round,
@@ -247,9 +247,9 @@ status_t slot_update_pps(slot_t *s, const timing_epoch_t *epoch)
 }
 
 /**
- * @brief 安装已认证计划，只接受当前共同秒。
+ * @brief 安装已解析计划，只接受当前共同秒。
  * @param[in,out] s 调度对象。
- * @param[in] plan 已认证计划。
+ * @param[in] plan 已解析计划。
  * @return OK、EINVAL 或 ETIME。
  * @note 计划模式保存在 slot_plan_t，快传还需 upload_authorized。
  */

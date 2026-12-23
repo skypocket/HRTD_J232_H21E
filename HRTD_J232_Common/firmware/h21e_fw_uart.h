@@ -1,7 +1,7 @@
 /**
  * @file h21e_fw_uart.h
  * @brief Hi2821E UART DMA 台架适配
- * @details 应用任务拥有组包和发送队列，SDK DMA 回调只发布字节和状态。
+ * @details 应用任务拥有组包和发送队列，SDK 回调只发布字节和状态。
  * @version 0.1.0
  * @date 2026-12-16
  * @author OpenAI Codex（无员工工号）
@@ -15,9 +15,9 @@
 #include "h21e_wire.h"
 
 /**
- * @brief 启动 SDK 原始字节 DMA UART。
- * @return SDK 初始化及 DMA 注册成功为 true。
- * @note 每次上电仅由角色任务调用一次。
+ * @brief 初始化 UART0 并注册当前角色的接收回调。
+ * @return SDK 初始化及接收回调注册成功为 true。
+ * @note 由角色任务在上电或 Server 深睡恢复时调用。
  */
 bool h21e_fw_uart_start(void);
 

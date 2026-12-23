@@ -22,10 +22,9 @@ enum {
     WINDOW_REJECTED = 3U,
     WINDOW_SET_LENGTH = 13U,
     WINDOW_STATE_LENGTH = 6U,
-    PLAN_IDLE_COMMAND_SIZE = 24U,
-    PLAN_UPLOAD_SIZE = 44U,
+    PLAN_IDLE_COMMAND_SIZE = 8U,
+    PLAN_UPLOAD_SIZE = 12U,
     RECORD_BASE_SIZE = 32U,
-    RECORD_TAG_SIZE = 16U,
     TARGET_MASK = 7U,
     GROUP_ADDRESS = 255U,
     COMPACT_PLAN = 0x11U,
@@ -234,7 +233,7 @@ bool server_receive_uart(h21e_server_t *server, const h21e_server_tx_t *tx,
 }
 
 /**
- * @brief 核对紧凑帧类型、保留位、掩码和认证标签所需长度。
+ * @brief 核对紧凑帧类型、保留位、掩码和字段长度。
  * @param[in] data 应用广播数据。
  * @param[in] length 实际字节数。
  * @return 格式有效时为 true，不访问任何密钥。
@@ -264,10 +263,10 @@ static bool compact_format_valid(const uint8_t *data, size_t length)
     }
 
     return data[0] == COMPACT_RECORD && (flags >> 4U) == 0U && targets != 0U &&
-           length == RECORD_BASE_SIZE + RECORD_TAG_SIZE * targets;
+           length == RECORD_BASE_SIZE;
 }
 
-/** @brief 捕获窗口 ID 并透传原始封装，保留 MCU 验证认证标签所需的字节序列。 */
+/** @brief 捕获窗口 ID 并透传原始封装，保留 MCU 解析所需的字节序列。 */
 bool server_receive_compact(const h21e_server_t *server, uint32_t now_us,
                             const uint8_t *data, size_t length, h21e_record_t *report)
 {

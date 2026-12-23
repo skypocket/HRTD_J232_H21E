@@ -337,9 +337,9 @@
             <v6Rtti>0</v6Rtti>
             <VariousControls>
               <MiscControls>-std=c11 -Wall -Wextra</MiscControls>
-              <Define>HC32F460,USE_DDL_DRIVER,ACQ_LOW_POWER=0,ACQ_SYSCLK_MHZ=8</Define>
+              <Define>HC32F460,USE_DDL_DRIVER,ACQ_LOW_POWER=1,ACQ_SYSCLK_MHZ=8</Define>
               <Undefine></Undefine>
-              <IncludePath>..\port;..\ddl\inc;..\hc32f460keta_template\common;..\hc32f460keta_template\example\GCC\CMSIS\Core\Include;..\..\ACQ_F407;..\..\ACQ_F407\app;..\..\ACQ_F407\bsp;..\..\ACQ_F407\bsp\drivers;..\..\ACQ_F407\device;..\..\ACQ_F407\middleware;..\..\ACQ_F407\protocol;..\..\ACQ_F407\debug;..\..\ACQ_F407\third_party\mbedtls\include;..\..\HRTD_J232_Common</IncludePath>
+              <IncludePath>..\port;..\ddl\inc;..\hc32f460keta_template\common;..\hc32f460keta_template\example\GCC\CMSIS\Core\Include;..\..\ACQ_F407;..\..\ACQ_F407\app;..\..\ACQ_F407\bsp;..\..\ACQ_F407\bsp\drivers;..\..\ACQ_F407\device;..\..\ACQ_F407\middleware;..\..\ACQ_F407\protocol;..\..\ACQ_F407\debug;..\..\HRTD_J232_Common</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -534,14 +534,9 @@
               <FilePath>..\..\ACQ_F407\protocol\slot.c</FilePath>
             </File>
             <File>
-              <FileName>auth.c</FileName>
+              <FileName>business_frame.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\protocol\auth.c</FilePath>
-            </File>
-            <File>
-              <FileName>auth_mbedtls.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\protocol\auth_mbedtls.c</FilePath>
+              <FilePath>..\..\ACQ_F407\protocol\business_frame.c</FilePath>
             </File>
             <File>
               <FileName>priv_ledger.c</FileName>
@@ -582,16 +577,6 @@
               <FileName>params.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\ACQ_F407\middleware\params.c</FilePath>
-            </File>
-            <File>
-              <FileName>sha256.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\third_party\mbedtls\library\sha256.c</FilePath>
-            </File>
-            <File>
-              <FileName>platform_util.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\third_party\mbedtls\library\platform_util.c</FilePath>
             </File>
             <File>
               <FileName>status.c</FileName>
@@ -950,7 +935,7 @@
               <MiscControls>-std=c11 -Wall -Wextra</MiscControls>
               <Define>HC32F460,USE_DDL_DRIVER,ACQ_LOW_POWER=1</Define>
               <Undefine></Undefine>
-              <IncludePath>..\port;..\ddl\inc;..\hc32f460keta_template\common;..\hc32f460keta_template\example\GCC\CMSIS\Core\Include;..\..\ACQ_F407;..\..\ACQ_F407\app;..\..\ACQ_F407\bsp;..\..\ACQ_F407\bsp\drivers;..\..\ACQ_F407\device;..\..\ACQ_F407\middleware;..\..\ACQ_F407\protocol;..\..\ACQ_F407\debug;..\..\ACQ_F407\third_party\mbedtls\include;..\..\HRTD_J232_Common</IncludePath>
+              <IncludePath>..\port;..\ddl\inc;..\hc32f460keta_template\common;..\hc32f460keta_template\example\GCC\CMSIS\Core\Include;..\..\ACQ_F407;..\..\ACQ_F407\app;..\..\ACQ_F407\bsp;..\..\ACQ_F407\bsp\drivers;..\..\ACQ_F407\device;..\..\ACQ_F407\middleware;..\..\ACQ_F407\protocol;..\..\ACQ_F407\debug;..\..\HRTD_J232_Common</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -1145,14 +1130,9 @@
               <FilePath>..\..\ACQ_F407\protocol\slot.c</FilePath>
             </File>
             <File>
-              <FileName>auth.c</FileName>
+              <FileName>business_frame.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\protocol\auth.c</FilePath>
-            </File>
-            <File>
-              <FileName>auth_mbedtls.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\protocol\auth_mbedtls.c</FilePath>
+              <FilePath>..\..\ACQ_F407\protocol\business_frame.c</FilePath>
             </File>
             <File>
               <FileName>priv_ledger.c</FileName>
@@ -1193,16 +1173,6 @@
               <FileName>params.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\ACQ_F407\middleware\params.c</FilePath>
-            </File>
-            <File>
-              <FileName>sha256.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\third_party\mbedtls\library\sha256.c</FilePath>
-            </File>
-            <File>
-              <FileName>platform_util.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\ACQ_F407\third_party\mbedtls\library\platform_util.c</FilePath>
             </File>
             <File>
               <FileName>status.c</FileName>

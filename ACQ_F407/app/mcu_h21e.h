@@ -51,7 +51,7 @@ bool mcu_h21e_request_window(const mcu_h21e_window_t *window, uint32_t *window_i
 /**
  * @brief 读取队列中最早的一条通过串口完整性校验的模组报告。
  * @param[out] record 接收报告，队列空时不修改。
- * @return 取得报告时为 true。业务正文和紧凑广播仍须完成业务认证。
+ * @return 取得报告时为 true。业务正文和紧凑广播仍须完成格式检查。
  */
 bool mcu_h21e_take(h21e_record_t *record);
 

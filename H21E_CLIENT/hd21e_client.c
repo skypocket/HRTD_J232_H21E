@@ -22,6 +22,9 @@ enum {
     HD21E_ROUND_US = 1000000U,
     HD21E_COMPACT_PLAN = 0x11U,
     HD21E_COMPACT_RECORD = 0x12U,
+    HD21E_PLAN_COMMAND_SIZE = 8U,
+    HD21E_PLAN_UPLOAD_SIZE = 12U,
+    HD21E_RECORD_SIZE = 32U,
     HD21E_GROUP_DESTINATION = 255U
 };
 
@@ -701,7 +704,7 @@ static status_t feed_pps_record(hd21e_client_t *ctx, const h21e_record_t *reques
 /**
  * @brief 校验紧凑广播正文字节数和保留位，再复制到组发送队列。
  * @param[in,out] ctx 非空 Client 角色状态。
- * @param[in] request 带非零 token 的紧凑广播；上位机负责生成认证标签。
+ * @param[in] request 带非零 token 的紧凑广播；正文不携带 MAC 标签。
  * @param[in] now_us 本地微秒，从本次接收起最多排队一秒。
  * @return OK 已入队；EINVAL 线格式无效；EBUSY 组队列已满。
  */
@@ -712,10 +715,12 @@ static status_t enqueue_compact(hd21e_client_t *ctx, const h21e_record_t *reques
     uint8_t mode = flags >> 3U;
     unsigned int targets = (mask & 1U) + ((mask >> 1U) & 1U) + ((mask >> 2U) & 1U);
     bool plan = request->payload[0] == HD21E_COMPACT_PLAN &&
-                ((mode < 2U && request->length == 24U && (mode != 0U || mask == 0U)) ||
-                 (mode == 2U && request->length == 44U && targets == 1U));
+                ((mode < 2U && request->length == HD21E_PLAN_COMMAND_SIZE &&
+                  (mode != 0U || mask == 0U)) ||
+                 (mode == 2U && request->length == HD21E_PLAN_UPLOAD_SIZE &&
+                  targets == 1U));
     bool record = request->payload[0] == HD21E_COMPACT_RECORD && (flags & 0xF0U) == 0U &&
-                  targets > 0U && request->length == 32U + targets * 16U;
+                  targets > 0U && request->length == HD21E_RECORD_SIZE;
     status_t status = EINVAL;
     if (request->token == 0U) {
         return status;
