@@ -54,14 +54,19 @@ static bool s_plan_conflict;              /**< 同轮收到冲突计划后保持
  * @param[in] time_domain 共同时间域；显式请求由业务命令指定，自动锁相时为本地默认值。
  * @param[in] first_second 布防后首条上升沿的共同秒号。
  * @return OK 已布防；配置校验失败时返回 EINVAL 并保留旧状态。
- * @note 台架主循环或初始化调用，暂用 ±2 ms 周期容差，含时钟误差和测试源偏差。
+ * @note 台架主循环或初始化调用。周期容差包含本地时钟和 PPS 源的偏差。
  */
 static status_t arm_wired_pps(uint16_t time_domain, uint32_t first_second)
 {
     wired_pps_capture_t capture = { 0 };
     sampling_get_pps_capture(&capture);
     const wired_pps_timing_t timing = {
-        .tick_hz = SAMPLING_TICK_HZ, .tolerance = SAMPLING_TICK_HZ / 500U
+        .tick_hz = SAMPLING_TICK_HZ,
+#if defined(HC32F460)
+        .tolerance = SAMPLING_PPS_TOLERANCE
+#else
+        .tolerance = SAMPLING_TICK_HZ / 500U
+#endif
     };
     status_t status = wired_pps_arm(&s_wired_pps, &capture, timing, time_domain, first_second);
     if (status == OK) {
@@ -206,11 +211,11 @@ static uint32_t s_tx_token;   /**< 最近提交的台架 H21E 传输令牌。 */
 static uint32_t s_tx_txn;     /**< 与最近提交令牌对应的事务号。 */
 
 /**
- * @brief 把 Shell 文本写到 USART1。
+ * @brief 把 Shell 文本提交到当前目标的调试串口。
  * @param[in] context 未使用。
  * @param[in] data 输出字节。
  * @param[in] length 字节数。
- * @note 台架阻塞发送；只应在主循环调用，不能由中断调用。
+ * @note 仅由主循环调用。F407 通过 USART1 阻塞发送，HC32F460 通过 USART3 发送队列异步输出。
  */
 static void shell_write(void *context, const uint8_t *data, size_t length)
 {
@@ -306,8 +311,8 @@ static void shell_status(void *context, char *out, size_t capacity)
 }
 
 /**
- * @brief 以非阻塞方式轮询 USART1 并向 Shell 输入一个字节。
- * @note 没有字节时立即返回；USART1 不产生中断，避免占用采样中断预算。
+ * @brief 轮询当前目标的调试串口，将收到的单个字节交给 Shell。
+ * @note F407 直接轮询 USART1。HC32F460 从 USART3 接收中断填充的队列取字节。
  */
 static void shell_poll_uart(void)
 {

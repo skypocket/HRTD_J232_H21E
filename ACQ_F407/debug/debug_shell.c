@@ -12,6 +12,9 @@
  */
 #include "debug_shell.h"
 #include "hrtd_j232_version.h"
+#if defined(HC32F460)
+#include "sampling.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -65,6 +68,34 @@ static void command_status(debug_shell_t *shell, const char *args)
     shell_write(shell, buffer);
 }
 
+#if defined(HC32F460)
+/** @brief 输出原始 PPS 间隔及最近的 ADC 重启信息，供短报文台架采样。 */
+static void command_timing(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    static const char *const reasons[] = {
+        [SAMPLING_RESTART_NONE] = "none",
+        [SAMPLING_RESTART_ARM] = "arm",
+        [SAMPLING_RESTART_STALL] = "stall",
+        [SAMPLING_RESTART_POLL_GAP] = "poll_gap",
+        [SAMPLING_RESTART_BACKLOG] = "backlog",
+        [SAMPLING_RESTART_DMA] = "dma",
+        [SAMPLING_RESTART_COUNTER] = "frame_counter",
+        [SAMPLING_RESTART_COPY_OVERLAP] = "copy_overlap"
+    };
+    sampling_state_t state;
+    char text[192];
+    sampling_get_state(&state);
+    (void)snprintf(text, sizeof(text),
+                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu\r\n",
+                   (unsigned long)state.pps_count, (unsigned long long)state.pps_period_ticks,
+                   (unsigned long)state.pps_rejected, (unsigned long)state.frames,
+                   (unsigned long)state.epoch, (unsigned long)state.restarts,
+                   reasons[state.restart_reason], (unsigned long)state.restart_gap_us);
+    shell_write(shell, text);
+}
+#endif
+
 /**
  * @brief 输出构建和协议版本。
  * @param[in] shell Shell 对象。
@@ -73,7 +104,11 @@ static void command_status(debug_shell_t *shell, const char *args)
 static void command_version(debug_shell_t *shell, const char *args)
 {
     (void)args;
+#if defined(HC32F460)
+    shell_write(shell, "HRTD-J232-F460 " HRTD_J232_FW_VERSION " protocol 1 schema 1\r\n");
+#else
     shell_write(shell, "HRTD-J232-F407 " HRTD_J232_FW_VERSION " protocol 1 schema 1\r\n");
+#endif
 }
 
 /**
@@ -118,6 +153,9 @@ static void command_help(debug_shell_t *shell, const char *args)
     shell_write(shell, "Commands:\r\n"
                        "  help                 show this help\r\n"
                        "  status               sampling and radio status\r\n"
+#if defined(HC32F460)
+                       "  timing               PPS interval and ADC restart reason\r\n"
+#endif
                        "  version              build and protocol version\r\n"
                        "  rf list              radio profiles (not built)\r\n"
                        "  param list|get|set   parameter service (not built)\r\n"
@@ -128,6 +166,9 @@ static void command_help(debug_shell_t *shell, const char *args)
 static const debug_shell_command_t s_commands[] = {
     { "help", "show help", command_help },
     { "status", "show system status", command_status },
+#if defined(HC32F460)
+    { "timing", "show PPS and ADC timing", command_timing },
+#endif
     { "version", "show version", command_version },
     { "rf", "radio operations", command_unavailable },
     { "param", "parameter operations", command_unavailable },

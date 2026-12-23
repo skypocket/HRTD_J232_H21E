@@ -1,0 +1,47 @@
+/** @file main.h @brief HC32 验证板定义及现有采集应用的最小硬件适配。 */
+#ifndef ACQ_HC32_MAIN_H
+#define ACQ_HC32_MAIN_H
+#include "hc32f460keta.h"
+#include <stdbool.h>
+#ifndef ACQ_LOW_POWER
+#define ACQ_LOW_POWER 0
+#endif
+#ifndef ACQ_SYSCLK_MHZ
+#define ACQ_SYSCLK_MHZ 64 /**< 标称 CPU HCLK，支持 64、32、16、8 MHz。 */
+#endif
+#if ACQ_SYSCLK_MHZ != 64 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 8
+#error "ACQ_SYSCLK_MHZ must be 64, 32, 16, or 8"
+#endif
+#if ACQ_LOW_POWER
+#define CONFIG_DEBUG_SHELL 0
+#else
+#define CONFIG_DEBUG_SHELL 1
+#endif
+#define CONFIG_TEST_WIRED_PPS 1
+#define H21E_WAKE_GPIO_Port 2U
+#define H21E_WAKE_Pin (1U << 2)
+#define H21E_READY_GPIO_Port 2U
+#define H21E_READY_Pin (1U << 3)
+#define H21E_NRST_GPIO_Port 1U
+#define H21E_NRST_Pin (1U << 10)
+#define STATUS_LED_GPIO_Port 0U
+#define STATUS_LED_Pin (1U << 6)
+#define GPIO_PIN_SET 1U
+#define GPIO_PIN_RESET 0U
+/** @brief 初始化板级时钟及业务引脚，返回后才启动采集。 */
+void board_init(void);
+#if CONFIG_DEBUG_SHELL
+/** @brief 推进 USART3 调试应答，每次最多提交一个字节到硬件。 */
+void board_debug_uart_service(void);
+#endif
+/** @brief 停止执行并保持无线 WAKE 为低，供调试器定位初始化错误。 */
+void Error_Handler(void);
+/** @brief 对板级数字输出执行原子置位或复位。 */
+void HAL_GPIO_WritePin(uint8_t port, uint16_t pin, unsigned level);
+/** @brief 读取指定单个板级数字引脚。 */
+unsigned HAL_GPIO_ReadPin(uint8_t port, uint16_t pin);
+/** @brief 取得启动后的毫秒计数，允许自然回绕。 */
+uint32_t HAL_GetTick(void);
+/** @brief 等待指定毫秒数，仅用于初始化及已有设备接口。 */
+void HAL_Delay(uint32_t ms);
+#endif

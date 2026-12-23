@@ -3,6 +3,7 @@
 !/README.md
 !/CODING_STANDARD.md
 !/ACQ_F407/
+!/ACQ_HC32F460/
 !/H21E_SERVER/
 !/H21E_CLIENT/
 !/HRTD_J232_Common/
@@ -19,6 +20,19 @@
 /ACQ_F407/MDK-ARM/*.lst
 /ACQ_F407/MDK-ARM/Objects/
 /ACQ_F407/MDK-ARM/Listings/
+/ACQ_HC32F460/*.pdf
+/ACQ_HC32F460/HC32F460_Template_Rev2.0.3/
+/ACQ_HC32F460/MDK-ARM/output/
+/ACQ_HC32F460/MDK-ARM/RTE/
+/ACQ_HC32F460/hc32f460keta_template/example/EWARM/
+/ACQ_HC32F460/hc32f460keta_template/example/GCC/*
+!/ACQ_HC32F460/hc32f460keta_template/example/GCC/CMSIS/
+/ACQ_HC32F460/hc32f460keta_template/example/MDK/*
+!/ACQ_HC32F460/hc32f460keta_template/example/MDK/startup_hc32f460keta.s
+!/ACQ_HC32F460/hc32f460keta_template/example/MDK/config/
+/ACQ_HC32F460/hc32f460keta_template/example/MDK/config/*
+!/ACQ_HC32F460/hc32f460keta_template/example/MDK/config/*_init.ini
+/ACQ_HC32F460/hc32f460keta_template/example/source/
 /H21E_SERVER/sdk/output/
 /H21E_CLIENT/sdk/output/
 /H21E_SERVER/sdk/interim_binary/**/nv/
