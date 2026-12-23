@@ -48,14 +48,14 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 在 Keil 的 `Options for Target → C/C++ → Define` 增加 `ACQ_SYSCLK_MHZ=32`、`ACQ_SYSCLK_MHZ=16` 或 `ACQ_SYSCLK_MHZ=8` 后全量构建。默认值为 `64`，选择的是 CPU 的 HCLK，两个构建目标可分别配置。
 
-| `ACQ_SYSCLK_MHZ` | HCLK | PCLK0／PCLK2 | PCLK1／PCLK3／PCLK4 | Timer6 分频 | ADC 标称采样率 |
+| `ACQ_SYSCLK_MHZ` | HCLK | PCLK0 | PCLK1／PCLK2／PCLK3／PCLK4 | Timer6 分频 | ADC 标称采样率 |
 | --- | --- | --- | --- | --- | --- |
 | `64` | 64 MHz | 32 MHz | 32 MHz | ÷2 | 25.6 kS/s |
 | `32` | 32 MHz | 16 MHz | 16 MHz | ÷1 | 25.6 kS/s |
 | `16` | 16 MHz | 16 MHz | 16 MHz | ÷1 | 25.6 kS/s |
 | `8` | 8 MHz | 16 MHz | 8 MHz | ÷1 | 25.6 kS/s |
 
-两个目标均使用片内高速 RC 振荡器（HRC）。芯片的 16 或 20 MHz HRC 配置由启动模板读取，分别除以 4 或 5 后送入 PLL。四档均保持 PLL 运行。8 MHz 档使用 16 MHz SYSCLK，HCLK 再除以 2，PCLK0 为 Timer6 提供 16 MHz，PCLK2 为 ADC 转换提供 16 MHz。USART1 在该档采用 8 倍过采样，保持 1 Mbit/s。采样率和串口波特率的实际偏差随 HRC 精度变化。
+两个目标均使用片内高速 RC 振荡器（HRC）。芯片的 16 或 20 MHz HRC 配置由启动模板读取，分别除以 4 或 5 后送入 PLL。四档均保持 PLL 运行。8 MHz 档使用 16 MHz SYSCLK，HCLK 再除以 2，PCLK0 为 Timer6 提供 16 MHz，PCLK2 先降到 8 MHz，ADC 转换时钟改由 MPLL/P 直接提供 16 MHz。USART1 在该档采用 8 倍过采样，保持 1 Mbit/s。采样率和串口波特率的实际偏差随 HRC 精度变化。
 
 两路 Timer6 保持标称 16 MHz 计数。Timer6_1 每 625 tick 溢出一次，通过 AOS 触发 ADC1。ADC 转换完成后由 DMA1 CH0 写入 1,024 样本循环缓冲，可缓存约 40 ms。任务在一次 DMA 游标快照内按顺序提交全部已就绪的 256 样本块至 61,440 样本录波环，出现停滞或覆盖时重建采样纪元。
 

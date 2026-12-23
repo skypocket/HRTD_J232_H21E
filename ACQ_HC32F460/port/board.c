@@ -68,7 +68,7 @@ static void clock_init(void)
     /* SYSCLK 保持 16 MHz。CPU 和控制总线降频，Timer6 与 ADC 转换保持 16 MHz。 */
     const uint32_t pll_output_mhz = 16U;
     const uint32_t div = CLK_HCLK_DIV2 | CLK_EXCLK_DIV4 | CLK_PCLK0_DIV1 |
-                         CLK_PCLK1_DIV2 | CLK_PCLK2_DIV1 | CLK_PCLK3_DIV2 | CLK_PCLK4_DIV2;
+                         CLK_PCLK1_DIV2 | CLK_PCLK2_DIV2 | CLK_PCLK3_DIV2 | CLK_PCLK4_DIV2;
 #elif ACQ_SYSCLK_MHZ == 16
     const uint32_t pll_output_mhz = ACQ_SYSCLK_MHZ;
     const uint32_t div = CLK_EXCLK_DIV2 | CLK_PCLK0_DIV1 | CLK_PCLK1_DIV1 | CLK_PCLK2_DIV1 |
@@ -105,14 +105,17 @@ static void clock_init(void)
     }
 #if ACQ_SYSCLK_MHZ == 8
     /* 先切到已锁定的 MPLL，再降低外设总线，最后降低 HCLK。
-     * 分步写入保证 HCLK 始终不低于 PCLK1/3/4，并经过 LL 的时钟稳定等待。
+     * 实板上 PCLK2 未先降频时 HCLK 分频写入无效。PCLK0 仍为 Timer6 提供 16 MHz。
      */
     CLK_SetSysClockSrc(CLK_SYSCLK_SRC_PLL);
     const uint32_t peripheral_clocks = CLK_BUS_EXCLK | CLK_BUS_PCLK0 | CLK_BUS_PCLK1 |
                                        CLK_BUS_PCLK2 | CLK_BUS_PCLK3 | CLK_BUS_PCLK4;
     CLK_SetClockDiv(peripheral_clocks, div & peripheral_clocks);
     CLK_SetClockDiv(CLK_BUS_HCLK, CLK_HCLK_DIV2);
-    if ((CM_CMU->SCFGR & (peripheral_clocks | CLK_BUS_HCLK)) != div) {
+    /* ADC 转换时钟独立取自已锁定的 MPLL/P，保持 16 MHz。 */
+    CLK_SetPeriClockSrc(CLK_PERIPHCLK_PLLP);
+    if ((CM_CMU->SCFGR & (peripheral_clocks | CLK_BUS_HCLK)) != div ||
+        (CM_CMU->PERICKSEL & CMU_PERICKSEL_PERICKSEL) != CLK_PERIPHCLK_PLLP) {
         Error_Handler();
     }
 #else
