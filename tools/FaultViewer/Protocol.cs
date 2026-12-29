@@ -71,18 +71,35 @@ internal sealed class Wave
 internal sealed class Snapshot
 {
     internal readonly byte Node, Flags, Reason;
-    internal readonly uint Seconds, Frames, Epoch, Restarts, Lost, Faults, Pps, TxErrors, Overruns, ProtocolErrors, MainHz, AuxHz;
+    internal readonly uint Seconds, Frames, Epoch, Restarts, Lost, Faults, Pps, TxErrors, Overruns, ProtocolErrors,
+        MainHz, AuxHz;
     internal readonly int[] Values = new int[5];
     internal readonly string Mcu, Server;
-    internal bool Valid { get { return (Flags & 4) != 0; } }
+    internal bool Valid
+    {
+        get {
+            return (Flags & 4) != 0;
+        }
+    }
     internal Snapshot(byte[] a, byte expected)
     {
         if (a.Length != 128 || a[0] != 1 || a[1] != expected || expected < 1 || expected > 3)
             throw new InvalidDataException("设备诊断版本、长度或相别错误");
-        Node = a[1]; Flags = a[2]; Reason = a[3];
-        Seconds = Wire.U(a, 4); Frames = Wire.U(a, 8); Epoch = Wire.U(a, 12); Restarts = Wire.U(a, 16);
-        Lost = Wire.U(a, 20); Faults = Wire.U(a, 24); Pps = Wire.U(a, 28); TxErrors = Wire.U(a, 32);
-        Overruns = Wire.U(a, 36); ProtocolErrors = Wire.U(a, 40); MainHz = Wire.U(a, 44); AuxHz = Wire.U(a, 48);
+        Node = a[1];
+        Flags = a[2];
+        Reason = a[3];
+        Seconds = Wire.U(a, 4);
+        Frames = Wire.U(a, 8);
+        Epoch = Wire.U(a, 12);
+        Restarts = Wire.U(a, 16);
+        Lost = Wire.U(a, 20);
+        Faults = Wire.U(a, 24);
+        Pps = Wire.U(a, 28);
+        TxErrors = Wire.U(a, 32);
+        Overruns = Wire.U(a, 36);
+        ProtocolErrors = Wire.U(a, 40);
+        MainHz = Wire.U(a, 44);
+        AuxHz = Wire.U(a, 48);
         for (int i = 0; i < 5; ++i)
         {
             Values[i] = BitConverter.ToUInt16(a, 52 + 2 * i);
@@ -175,7 +192,17 @@ internal sealed class Wire : IDisposable
     }
     void Send(byte[] packet)
     {
-        if (exchange == null) port.Write(packet, 0, packet.Length);
+        if (exchange == null)
+        {
+            try
+            {
+                port.Write(packet, 0, packet.Length);
+            }
+            catch (TimeoutException ex)
+            {
+                throw new IOException("串口写入超时，已终止任务。", ex);
+            }
+        }
         if (trace != null) trace.Record(true, packet);
         if (exchange != null) Accept(exchange(packet));
     }
@@ -216,9 +243,9 @@ internal sealed class Wire : IDisposable
     {
         for (int i = 0; i + 12 <= buf.Count; ++i)
         {
-            if (buf[i] != 1 || buf[i + 1] != 0x90) continue;
+            if (buf[i] != 1 || (buf[i + 1] != 0x90 && buf[i + 1] != 0x91)) continue;
             int len = buf[i + 6] + 256 * buf[i + 7];
-            if (len < 21 || len > 264 || i + 12 + len > buf.Count) continue;
+            if (i + 12 + len > buf.Count || (buf[i + 1] == 0x91 ? len != 2 : len < 21 || len > 264)) continue;
             byte[] frame = buf.GetRange(i, 12 + len).ToArray();
             if (Crc(frame, 8 + len, 0x82f63b78) != U(frame, 8 + len)) continue;
             buf.RemoveRange(0, i + len + 12);
@@ -251,6 +278,12 @@ internal sealed class Wire : IDisposable
                     }
                     continue;
                 }
+                if (r[1] == 0x91)
+                {
+                    if (U(r, 2) == seq && r[8] != 0 && (op == 0x44 || op == 0x45))
+                        throw new InvalidDataException("Client 未能提交请求，请检查连接与独占任务。");
+                    continue;
+                }
                 if (S(r, 8) != session || r[10] != node || r[11] != 0 || S(r, 14) + 8 != S(r, 6) || r[16] != 1 ||
                     r[17] != (op | 128) || S(r, 18) + 12 != S(r, 14) || U(r, 20) != seq)
                     continue;
@@ -270,10 +303,7 @@ internal sealed class Wire : IDisposable
         }
         throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
     }
-    internal Snapshot Monitor(int attempts)
-    {
-        return new Snapshot(Call(0x45, new byte[0], attempts), node);
-    }
+    internal Snapshot Monitor(int attempts) { return new Snapshot(Call(0x45, new byte[0], attempts), node); }
     public int Echo(byte[] payload, int count, Action<int, string> show)
     {
         if (payload.Length < 1 || payload.Length > 128 || count < 1 || count > 100)
@@ -409,10 +439,16 @@ internal sealed class Wire : IDisposable
                     if (info.Length != 13 || U(info, 0) != Target || U(info, 4) != id || U(info, 8) != crc) continue;
                     if (info[12] == 2)
                     {
+                        // 复位后 MCU 会话已清除，Client 仍需按原会话释放路由。
+                        Release(id);
                         show(100, "MCU 已确认新应用");
                         return;
                     }
-                    if (info[12] == 3) throw new InvalidDataException("试运行失败，已回退");
+                    if (info[12] == 3)
+                    {
+                        Release(id);
+                        throw new InvalidDataException("试运行失败，已回退");
+                    }
                 }
                 catch (TimeoutException)
                 {

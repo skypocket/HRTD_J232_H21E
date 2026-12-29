@@ -57,12 +57,13 @@ internal static class Codec
         { 0x92, "LINK_STATE" }, { 0x93, "BOOT" },       { 0x94, "RX_OVERRUN" }, { 0x95, "PPS_INFO" },
         { 0x96, "COMPACT_RX" }, { 0x97, "PPS_RESULT" }, { 0x98, "RADIO_INFO" }, { 0x99, "SCAN_DIAG" }
     };
-    static readonly Dictionary<int, string> ops = new Dictionary<int, string> {
-        { 0x01, "ACK" },          { 0x10, "FAULT" },          { 0x11, "STATUS" },         { 0x23, "VERSION_GET" },
-        { 0x24, "VERSION_INFO" }, { 0x40, "OFFER 查询录波" }, { 0x41, "GRANT 授权" },     { 0x42, "READ 读块" },
-        { 0x43, "CLOSE 关闭" },   { 0x44, "ECHO 回环" }, { 0x45, "MONITOR 诊断" },      { 0x48, "BEGIN 开始升级" }, { 0x49, "WRITE 写块" },
-        { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" }, { 0x4c, "INFO 升级状态" },  { 0x70, "PPS_ARM" }
-    };
+    static readonly Dictionary<int, string> ops =
+        new Dictionary<int, string> { { 0x01, "ACK" },           { 0x10, "FAULT" },        { 0x11, "STATUS" },
+                                      { 0x23, "VERSION_GET" },   { 0x24, "VERSION_INFO" }, { 0x40, "OFFER 查询录波" },
+                                      { 0x41, "GRANT 授权" },    { 0x42, "READ 读块" },    { 0x43, "CLOSE 关闭" },
+                                      { 0x44, "ECHO 回环" },     { 0x45, "MONITOR 诊断" }, { 0x48, "BEGIN 开始升级" },
+                                      { 0x49, "WRITE 写块" },    { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" },
+                                      { 0x4c, "INFO 升级状态" }, { 0x70, "PPS_ARM" } };
     internal static bool Known(byte type) { return types.ContainsKey(type); }
     internal static string Decode(byte[] a, out bool bad)
     {
@@ -82,12 +83,12 @@ internal static class Codec
                            Wire.U(a, 13), Wire.U(a, 17));
         if (type == 0x98 && len == 96)
             s.AppendFormat("\r\n广播标志=0x{0:X2}   失败阶段={1}   尝试={2}   成功={3}   失败={4}   " +
-                           "状态=0x{5:X8}\r\n写入={6}/{7}   已授权={8}   订阅={9}   版本={10}",
+                               "状态=0x{5:X8}\r\n写入={6}/{7}   已授权={8}   订阅={9}   版本={10}",
                            a[8], a[9], Wire.U(a, 12), Wire.U(a, 16), Wire.U(a, 20), Wire.U(a, 24), Wire.U(a, 32),
                            Wire.U(a, 28), a[57], a[58], Encoding.ASCII.GetString(a, 72, 32).TrimEnd('\0'));
         if (type == 0x99 && len == 44)
             s.AppendFormat("\r\n扫描就绪={0}   返回码={1:X8}   报告={2}   汇集端={3}   应用={4}   入队={5}   " +
-                           "转发={6}\r\n就绪窗口={7}   偏移={8} us   接收窗口={9}   偏移={10} us",
+                               "转发={6}\r\n就绪窗口={7}   偏移={8} us   接收窗口={9}   偏移={10} us",
                            Wire.U(a, 8), Wire.U(a, 12), Wire.U(a, 16), Wire.U(a, 20), Wire.U(a, 24), Wire.U(a, 28),
                            Wire.U(a, 32), Wire.U(a, 36), BitConverter.ToInt32(a, 40), Wire.U(a, 44),
                            BitConverter.ToInt32(a, 48));
@@ -120,8 +121,10 @@ internal static class Codec
             if (code != 0) return s.ToString();
         }
         if (op == 0x45 && resp && n == 128)
-            s.AppendFormat("\r\n版本={0}   节点={1}   标志={2:X2}   采样帧={3}   重启={4}   捕获丢失={5}   故障={6}   PPS={7}",
-                           a[k], a[k+1], a[k+2], Wire.U(a,k+8), Wire.U(a,k+16), Wire.U(a,k+20), Wire.U(a,k+24), Wire.U(a,k+28));
+            s.AppendFormat(
+                "\r\n版本={0}   节点={1}   标志={2:X2}   采样帧={3}   重启={4}   捕获丢失={5}   故障={6}   PPS={7}",
+                a[k], a[k + 1], a[k + 2], Wire.U(a, k + 8), Wire.U(a, k + 16), Wire.U(a, k + 20), Wire.U(a, k + 24),
+                Wire.U(a, k + 28));
         if (op == 0x44) s.AppendFormat("\r\n载荷 {0} B   {1}   {2}", n, Hex(Bytes(a, k, n)), Text(Bytes(a, k, n)));
         if (op == 0x40 && resp && n == 36)
             s.AppendFormat("   记录={0}   ADC1={1} Hz × {2}   ADC2={3} Hz × {4}   tick={5}", Wire.U(a, k),
@@ -185,6 +188,16 @@ internal sealed class TraceBook : IDisposable
     static string FileTime()
     {
         return DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N").Substring(0, 5);
+    }
+    internal void StartReports(string parent)
+    {
+        lock (gate)
+        {
+            Stop();
+            Folder = Path.Combine(parent, FileTime());
+            Directory.CreateDirectory(Folder);
+            Failure = null;
+        }
     }
     internal void Start(string parent)
     {

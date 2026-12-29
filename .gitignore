@@ -19,6 +19,9 @@
 
 # IDE state and generated firmware outputs.
 **/.vscode/
+/tools/FaultViewer/.vs/
+/tools/FaultViewer/obj/
+/tools/FaultViewer/*.user
 /wireless/server/*.si4project/
 **/__pycache__/
 *.py[cod]

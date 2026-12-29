@@ -1,13 +1,12 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Text;
 using System.IO;
 using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Diagnostics;
-using System.Text;
+[assembly:System.Reflection.AssemblyVersion("0.4.0.0")]
 
 namespace J232
 {
@@ -16,7 +15,32 @@ internal sealed class Plot : Panel
     public Wave Data;
     public int Channel;
     public double Zoom = 1, Center = 0;
-    int cursor = -1;
+    int cursor = -1, markA = -1, markB = -1, viewStart, viewCount;
+    internal Action<string> Measured;
+    internal void ResetMarks()
+    {
+        markA = markB = -1;
+        if (Measured != null) Measured("按住 Shift 依次单击两点设置游标 A 和 B，滚轮缩放，右键复位。");
+        Invalidate();
+    }
+    internal void Place(int idx)
+    {
+        if (markA < 0 || markB >= 0)
+        {
+            markA = idx;
+            markB = -1;
+            Measured("A   样本 " + markA + "    原码 " + Data.Read(Channel, idx) + "     ·     Shift + 单击设置 B");
+        }
+        else
+        {
+            markB = idx;
+            var m = new Measurement(Data, Channel, Math.Min(markA, markB), Math.Max(markA, markB));
+            Measured(string.Format(
+                "A  {0}    B  {1}    Δt  {2:F3} μs    Δ值  {3}    峰峰值  {4}    有效值  {5:F2}（含直流，ADC 原码）",
+                markA, markB, 1000000.0 * (markB - markA) / (Channel == 0 ? Data.Rate : Data.AuxRate),
+                Data.Read(Channel, markB) - Data.Read(Channel, markA), m.High - m.Low, m.Rms));
+        }
+    }
     public Plot()
     {
         DoubleBuffered = true;
@@ -39,13 +63,19 @@ internal sealed class Plot : Panel
         };
         MouseClick += (s, e) =>
         {
+            if (Data == null || viewCount < 2 || Width <= 98) return;
+            double point = Math.Max(0, Math.Min(1, (e.X - 70.0) / (Width - 98)));
+            int idx = viewStart + (int)Math.Round((viewCount - 1) * point);
             if (e.Button == MouseButtons.Right)
             {
                 Center = 0;
                 Zoom = 1;
+                ResetMarks();
             }
+            else if ((ModifierKeys & Keys.Shift) != 0)
+                Place(idx);
             else
-                Center = Math.Max(0, Math.Min(1, (e.X - 70.0) / (Width - 98)));
+                Center = (idx + 0.5) / (Channel == 0 ? Data.Count : Data.AuxCount);
             Invalidate();
         };
     }
@@ -63,13 +93,16 @@ internal sealed class Plot : Panel
         bool main = Channel == 0;
         int n = main ? Data.Count : Data.AuxCount, pre = main ? Data.Pre : Data.AuxPre;
         double hz = main ? Data.Rate : Data.AuxRate;
-        if (n == 0)
+        viewCount = 0;
+        if (n < 2)
         {
-            g.DrawString("本次故障缺少完整的 ADC2 快照", Font, Brushes.SlateGray, 42, 80);
+            g.DrawString("本通道缺少可绘制的样本", Font, Brushes.SlateGray, 42, 80);
             return;
         }
         int shown = Math.Max(2, (int)(n / Zoom));
         int first = Math.Max(0, Math.Min(n - shown, (int)((Center > 0 ? Center * n : pre) - shown / 2.0)));
+        viewStart = first;
+        viewCount = shown;
         double step = w / (shown - 1.0);
         int min = 4095, max = 0;
         for (int i = 0; i < n; i++)
@@ -109,6 +142,13 @@ internal sealed class Plot : Panel
             for (int i = 0; i < shown; i++)
                 pts[i] = new PointF((float)(x0 + i * step), y0 + h - Data.Read(Channel, first + i) * h / 4095f);
             g.DrawLines(trace, pts);
+            foreach (int mark in new[] { markA, markB })
+            {
+                if (mark < first || mark >= first + shown) continue;
+                float x = pts[mark - first].X;
+                g.DrawLine(Pens.MediumPurple, x, y0, x, y0 + h);
+                g.DrawString(mark == markA ? "A" : "B", Font, Brushes.Indigo, x + 3, y0 + 4);
+            }
             if (cursor >= x0 && cursor <= x0 + w)
             {
                 int idx = Math.Min(shown - 1, (int)Math.Round((cursor - x0) / step));
@@ -126,7 +166,7 @@ internal sealed partial class Viewer : Form
     readonly ComboBox com = new ComboBox { Width = 100 },
                       phase = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList },
                       baud = new ComboBox { Width = 110 },
-                      channel = new ComboBox { Width = 144, DropDownStyle = ComboBoxStyle.DropDownList };
+                      channel = new ComboBox { Width = 126, DropDownStyle = ComboBoxStyle.DropDownList };
     readonly Plot plot = new Plot();
     readonly Label info = new Label { AutoSize = true, Padding = new Padding(8, 6, 0, 0) };
     readonly Label status =
@@ -135,14 +175,19 @@ internal sealed partial class Viewer : Form
     readonly Button fetch = Btn("读取故障"), upgrade = Btn("MCU 升级"), cancel = Btn("取消"), demo = Btn("示例波形"),
                     save = Btn("导出 CSV");
     CancellationTokenSource stop;
+    bool previewing;
     static Button Btn(string t)
     {
-        return new Button { Text = t,
-                            AutoSize = true,
-                            FlatStyle = FlatStyle.Flat,
-                            Padding = new Padding(5, 1, 5, 1),
-                            BackColor = Color.White,
-                            ForeColor = Color.FromArgb(22, 68, 94) };
+        var button = new Button { Text = t,
+                                  AutoSize = true,
+                                  FlatStyle = FlatStyle.Flat,
+                                  Padding = new Padding(7, 2, 7, 2),
+                                  BackColor = Color.White,
+                                  ForeColor = Ink,
+                                  Cursor = Cursors.Hand };
+        button.FlatAppearance.BorderColor = Color.FromArgb(207, 219, 228);
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(221, 240, 243);
+        return button;
     }
     static Label LabelOf(string s)
     {
@@ -153,28 +198,14 @@ internal sealed partial class Viewer : Form
         Text = "J232  /  串口联调、故障录波与 MCU 维护";
         Font = new Font("Microsoft YaHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1220, 800);
-        MinimumSize = new Size(1080, 700);
+        ClientSize = new Size(1340, 826);
+        MinimumSize = new Size(1160, 705);
         BackColor = Color.FromArgb(239, 244, 248);
         ForeColor = Color.FromArgb(29, 60, 77);
-        Padding = new Padding(16);
-        var root = Stack(46, 49, 0, 14, 32);
-        Controls.Add(root);
-        root.Controls.Add(new Label { Text = "J232    /    星闪联调与故障录波",
-                                      Font = new Font(Font.FontFamily, 17, FontStyle.Bold), Dock = DockStyle.Fill });
-        var bar =
-            new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
-        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        root.Controls.Add(bar);
-        root.Controls.Add(tabs);
-        root.Controls.Add(progress);
-        root.Controls.Add(status);
-
-        bar.Controls.AddRange(new Control[] { LabelOf("串口"), com, refresh, LabelOf("波特率"), baud, toggle, phase,
-                                              fetch, cancel, upgrade });
-        row.Controls.AddRange(new Control[] { channel, loadWave, saveWave, save, demo, info });
-        fetch.BackColor = Color.FromArgb(4, 105, 136);
-        fetch.ForeColor = Color.White;
+        var row = Strip();
+        SetupWorkspace();
+        row.Controls.AddRange(new Control[] { channel, loadWave, saveWave, save, demo, fft, info });
+        Primary(fetch);
         refresh.Click += (s, e) => RefreshPorts();
         RefreshPorts();
         baud.Items.AddRange(new object[] { "115200", "921600", "1000000" });
@@ -186,6 +217,7 @@ internal sealed partial class Viewer : Form
         channel.SelectedIndexChanged += (s, e) =>
         {
             plot.Channel = channel.SelectedIndex;
+            TimeView();
             plot.Center = 0;
             plot.Zoom = 1;
             plot.Invalidate();
@@ -254,19 +286,22 @@ internal sealed partial class Viewer : Form
     void Display(Wave w, string source)
     {
         plot.Data = w;
+        TimeView();
         plot.Zoom = 1;
         plot.Center = 0;
         channel.SelectedIndex = 0;
         plot.Invalidate();
         info.Text = source + "   /   故障 " + w.Id + "   /   捕获 " + w.Tick + " tick" +
                     (w.AuxCount == 0 ? "   /   无 ADC2 快照" : "");
-        tabs.SelectedTab = waveTab;
-        save.Enabled = saveWave.Enabled = true;
+        Navigate(waveTab);
+        fft.Enabled = save.Enabled = saveWave.Enabled = true;
         status.Text = "滚轮缩放，单击选择查看位置，右键复位。橙线表示触发点，纵轴为 12 位 ADC 原码。";
     }
-    async Task Run(byte[] image, byte[] echoData = null, int count = 1)
+    async Task Run(byte[] image, byte[] echoData = null, int count = 1,
+                   Action<Wire, string, CancellationToken> job = null, string title = null, bool reportsOnly = false)
     {
         int speed;
+        if (stop != null) return;
         string name = com.Text.Trim();
         byte node = (byte)(phase.SelectedIndex + 1);
         if (name.Length == 0 || !int.TryParse(baud.Text, out speed) || speed <= 0)
@@ -276,16 +311,25 @@ internal sealed partial class Viewer : Form
         }
         stop = new CancellationTokenSource();
         EnableControls();
-        tabs.SelectedTab = debugTab;
+        if (job == null) Navigate(debugTab);
         progress.Value = 0;
         status.Text = "正在连接 " + name;
         try
         {
-            if (terminal == null) BeginCapture();
+            if (terminal == null)
+            {
+                if (reportsOnly && capture.Checked)
+                {
+                    log.StartReports(TraceBook.Home);
+                    SetFolder(log.Folder);
+                }
+                else
+                    BeginCapture();
+            }
             log.Note(name + "  " + speed + "  8N1   " + phase.Text + "   " +
-                     (echoData != null ? "星闪回环"
-                      : image == null  ? "读取故障"
-                                       : "MCU 升级"));
+                     (title ?? (echoData != null ? "星闪回环"
+                                : image == null  ? "读取故障"
+                                                 : "MCU 升级")));
             Action<int, string> show = (i, t) => Invoke((Action)(() =>
                                                                  {
                                                                      progress.Value = i;
@@ -293,12 +337,15 @@ internal sealed partial class Viewer : Form
                                                                      if (image != null && i >= 96)
                                                                          cancel.Enabled = false;
                                                                  }));
+            string dir = capture.Checked ? log.Folder : null;
             Wave result =
                 await Task.Run(() =>
                                {
                                    using (var link = new Wire(name, speed, node, stop.Token, null, log, terminal))
                                    {
-                                       if (echoData != null)
+                                       if (job != null)
+                                           job(link, dir, stop.Token);
+                                       else if (echoData != null)
                                            link.Echo(echoData, count, show);
                                        else if (image != null)
                                            link.Upgrade(image, show);
@@ -332,7 +379,9 @@ internal sealed partial class Viewer : Form
         }
         catch (OperationCanceledException)
         {
-            Report(echoData != null ? "回环已取消" : "已取消。未释放的授权将在空闲 10 秒后失效。");
+            Report(job != null        ? title + "已停止"
+                   : echoData != null ? "回环已取消"
+                                      : "已取消。未释放的授权将在空闲 10 秒后失效。");
         }
         catch (Exception ex)
         {
@@ -346,83 +395,6 @@ internal sealed partial class Viewer : Form
             EnableControls();
         }
     }
-    static void CheckWave(Wave wave, string dir)
-    {
-        string file = Path.Combine(dir, "test.j232");
-        Archive.Save(wave, file);
-        Wave copy = Archive.Load(file);
-        if (!Same(copy.Header, wave.Header) || !Same(copy.Samples, wave.Samples)) throw new Exception("录波往返不一致");
-        copy.Export(file + ".csv");
-        if (File.ReadAllLines(file + ".csv").Length != 1 + wave.Count + 4 * wave.AuxCount)
-            throw new Exception("CSV 行数");
-        var data = File.ReadAllBytes(file);
-        data[40] ^= 1;
-        File.WriteAllBytes(file, data);
-        try
-        {
-            Archive.Load(file);
-            throw new Exception("未检出录波损坏");
-        }
-        catch (InvalidDataException)
-        {
-        }
-    }
-    static bool Same(byte[] a, byte[] b) { return System.Linq.Enumerable.SequenceEqual(a, b); }
-    static void CheckLog(string root)
-    {
-        foreach (string invalid in new[] { "0x", "X0", "F", "001", "0xGG" })
-        {
-            try
-            {
-                Codec.Input(invalid, true, 0);
-                throw new Exception("未检出无效 HEX");
-            }
-            catch (FormatException)
-            {
-            }
-        }
-        var tx = Codec.Input("=采样", false, 3);
-        if (!Same(tx, Encoding.UTF8.GetBytes("=采样\r\n")) ||
-            !Same(Codec.Input("0x01,FF00", true, 3), new byte[] { 1, 255, 0 }))
-            throw new Exception("输入编码");
-        using (var book = new TraceBook())
-        {
-            var rx = Codec.Input(Pps + " " + Pps + " 01 15", true, 0);
-            rx[23] ^= 1;
-            var raw = new byte[4096];
-            for (int i = 0; i < raw.Length; ++i) raw[i] = 1;
-            book.Record(false, raw);
-            book.Flush();
-            string counts;
-            var fragments = book.Drain(out counts);
-            if (fragments.Length != 2 || fragments[0].Data.Length != 4095) throw new Exception("原始流分段");
-            book.Clear();
-            book.Start(root);
-            book.Record(true, tx);
-            book.Record(false, Codec.Bytes(rx, 0, 3));
-            book.Record(false, Codec.Bytes(rx, 3, rx.Length - 3));
-            book.Flush();
-            string stats;
-            var rows = book.Drain(out stats);
-            if (rows.Length != 4 || rows[1].Bad || !rows[2].Bad || rows[3].Data.Length != 2)
-                throw new Exception("拆帧");
-            string snapshot = book.Export(root);
-            book.Clear();
-            book.Stop();
-            foreach (var path in new[] { snapshot, book.Folder })
-                if (!Same(File.ReadAllBytes(Path.Combine(path, "TX.bin")), tx) ||
-                    !Same(File.ReadAllBytes(Path.Combine(path, "RX.bin")), rx) ||
-                    !File.ReadAllText(Path.Combine(path, "traffic.csv")).Contains("'=采样"))
-                    throw new Exception("日志保存");
-        }
-        using (var wire = new Wire("", 0, 1, CancellationToken.None, p => new byte[0]))
-        {
-            if (wire.Echo(new byte[1], 2,
-                          (i, t) =>
-                          {}) != 0)
-                throw new Exception("回环超时");
-        }
-    }
     [STAThread]
     static int Main(string[] args)
     {
@@ -434,68 +406,22 @@ internal sealed partial class Viewer : Form
                 if (Wire.Crc(v, 9, 0x82f63b78) != 0xe3069283 || Wire.Crc(v, 9, 0xedb88320) != 0xcbf43926) return 2;
                 if (args[0] == "--test" && args.Length >= 2)
                 {
-                    using (var proc = Process.Start(new ProcessStartInfo(
-                               args[1]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-                                          RedirectStandardOutput = true }))
-                    {
-                        Func<byte[], byte[]> step = p =>
-                        {
-                            proc.StandardInput.WriteLine(BitConverter.ToString(p).Replace("-", ""));
-                            proc.StandardInput.Flush();
-                            var line = proc.StandardOutput.ReadLine();
-                            var data = new byte[line.Length / 2];
-                            for (int j = 0; j < data.Length; j++)
-                                data[j] = Convert.ToByte(line.Substring(2 * j, 2), 16);
-                            return data;
-                        };
-                        string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "checks");
-                        CheckLog(root);
-                        using (var log = new TraceBook()) using (
-                            var w = new Wire("", 0, 1, CancellationToken.None, step, log))
-                        {
-                            log.Start(root);
-                            Action<int, string> progress = (i, t) =>
-                            {};
-                            if (w.Echo(Codec.Input("00 FF 2B2B2B 0D 0A", true, 0), 1, progress) != 1 ||
-                                w.Echo(new byte[128], 1, progress) != 1)
-                                return 4;
-                            var wave = w.Fetch((i, s) =>
-                                               {});
-                            if (wave.Id != 23 || wave.Read(0, 7679) != 3583 || wave.Read(4, 511) != 2047) return 3;
-                            CheckWave(wave, log.Folder);
-                            var snapshot = w.Monitor(1);
-                            if (!snapshot.Valid || snapshot.Frames != 123456 || snapshot.Values[4] != 2004 ||
-                                snapshot.MainHz != 1000000 || snapshot.AuxHz != 12800 ||
-                                snapshot.Mcu != "MCU-test" || snapshot.Server != "SLE-test") return 6;
-                            string mismatch = "";
-                            if (w.Echo(new byte[] { 42 }, 1, (i, t) => mismatch = t) != 0 ||
-                                !mismatch.Contains("首个差异偏移 0")) return 5;
-                            if (args.Length == 3)
-                                w.Upgrade(File.ReadAllBytes(args[2]), (i, s) =>
-                                                                      {});
-                            log.Flush();
-                            log.Stop();
-                            var csv = File.ReadAllText(Path.Combine(log.Folder, "traffic.csv"));
-                            foreach (string marker in new[] { "ECHO 回环 应答", "CRC 错误", "未获有效回复", "GRANT",
-                                                              "READ 读块", "CLOSE" })
-                                if (!csv.Contains(marker)) throw new Exception("缺少 " + marker);
-                        }
-                        proc.StandardInput.Close();
-                        proc.WaitForExit();
-                        return proc.ExitCode;
-                    }
+                    return TestDevice(args);
                 }
-                if ((args[0] == "--preview" || args[0] == "--console") && args.Length == 2)
+                if (args.Length == 2 && Array.IndexOf(new[] { "--preview", "--live", "--fft", "--console", "--history",
+                                                              "--stress", "--small", "--compact" },
+                                                      args[0]) >= 0)
                 {
                     Application.EnableVisualStyles();
                     using (var ui = new Viewer())
                     {
-                        if (args[0] == "--preview") ui.Display(Wave.Demo(), "模拟数据");
+                        ui.previewing = true;
+                        if (args[0] == "--small" || args[0] == "--compact") ui.Size = ui.MinimumSize;
                         ui.ShowInTaskbar = false;
                         ui.StartPosition = FormStartPosition.Manual;
                         ui.Location = new Point(-4000, -4000);
                         ui.Show();
-                        if (args[0] == "--console") ui.Example();
+                        ui.PreviewPage(args[0]);
                         ui.PerformLayout();
                         Application.DoEvents();
                         using (var b = new Bitmap(ui.Controls[0].Width, ui.Controls[0].Height))
@@ -505,10 +431,15 @@ internal sealed partial class Viewer : Form
                         }
                     }
                 }
+                else
+                    return 9;
                 return 0;
             }
             catch (Exception ex)
             {
+                if (args[0] == "--test")
+                    File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test-error.log"),
+                                      ex.ToString());
                 Console.Error.WriteLine(ex);
                 return 1;
             }

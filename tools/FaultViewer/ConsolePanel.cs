@@ -10,8 +10,6 @@ namespace J232
 {
 internal sealed partial class Viewer
 {
-    readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(20, 6) };
-    readonly TabPage debugTab = new TabPage("串口与透传"), waveTab = new TabPage("故障录波");
     readonly Button toggle = Btn("打开串口"), refresh = Btn("刷新"), direct = Btn("串口直发"), echo = Btn("星闪回环"),
                     loadWave = Btn("打开录波"), saveWave = Btn("保存录波");
     readonly CheckBox capture =
@@ -60,26 +58,23 @@ internal sealed partial class Viewer
     const string Pps = "01 15 01 00 00 00 00 00 0B B7 9C 7B";
     void SetupTabs(Control waveBar)
     {
-        tabs.TabPages.AddRange(new[] { debugTab, waveTab });
-        foreach (TabPage tab in tabs.TabPages)
-        {
-            tab.BackColor = Color.White;
-            tab.Padding = new Padding(10);
-        }
-        var w = Stack(45, 0);
+        var w = Stack(45, 0, 40);
         waveTab.Controls.Add(w);
         w.Controls.Add(waveBar);
-        w.Controls.Add(plot);
+        var chart = new Panel { Dock = DockStyle.Fill };
+        SetupSpectrum(chart);
+        w.Controls.Add(chart);
+        w.Controls.Add(AnalysisBar());
         var stack = Stack(43, 35, 31, 43, 0, 131, 30);
         debugTab.Controls.Add(stack);
         var clear = Btn("清空列表");
         var export = Btn("保存日志");
         var browse = Btn("打开目录");
         stack.Controls.Add(Strip(LabelOf("指令"), preset, format, ending, direct, LabelOf("次数"), repeat, echo,
-                                 LabelOf("回环只发送正文  1–128 B")));
+                                 LabelOf("回环正文 1–128 B")));
         stack.Controls.Add(input);
         stack.Controls.Add(bytes);
-        stats.Width = 345;
+        stats.Width = 323;
         stats.Dock = DockStyle.None;
         stats.Height = 32;
         stack.Controls.Add(Strip(stats, follow, capture, export, browse, clear));
@@ -163,8 +158,7 @@ internal sealed partial class Viewer
                 Report(ex.Message);
             }
         };
-        echo.BackColor = Color.FromArgb(4, 105, 136);
-        echo.ForeColor = Color.White;
+        Primary(echo);
         echo.Click += async (s, e) =>
         {
             try
@@ -213,7 +207,11 @@ internal sealed partial class Viewer
                 Report(ex.Message);
             }
         };
-        capture.CheckedChanged += (s, e) => SetFolder(location);
+        capture.CheckedChanged += (s, e) =>
+        {
+            SetFolder(location);
+            EnableControls();
+        };
         saveWave.Click += (s, e) =>
         {
             using (var d =
@@ -247,6 +245,7 @@ internal sealed partial class Viewer
                 }
             }
         };
+        detail.Font = new Font("Consolas", 10);
         SetFolder(null);
         EnableControls();
         timer.Tick += (s, e) =>
@@ -277,12 +276,21 @@ internal sealed partial class Viewer
     void EnableControls()
     {
         bool free = stop == null;
+        compact.Enabled = free && terminal == null && capture.Checked;
+        if (!compact.Enabled && free) compact.Checked = false;
+        period.Enabled = size.Enabled = mode.Enabled = delay.Enabled = openEntry.Enabled = free;
+        rounds.Enabled = free && mode.SelectedIndex == 0;
+        duration.Enabled = free && mode.SelectedIndex == 1;
+        probe.Enabled = live.Enabled = startBench.Enabled = simulate.Enabled = free;
+        linkState.Text = !free ? "任务运行中" : terminal == null ? "串口未打开" : terminal.PortName + "   已连接";
+        linkState.ForeColor = free && terminal == null ? Color.SlateGray : Teal;
         com.Enabled = baud.Enabled = refresh.Enabled = capture.Enabled = free && terminal == null;
         toggle.Text = terminal == null ? "打开串口" : "关闭串口";
         direct.Enabled = free && terminal != null;
         fetch.Enabled = upgrade.Enabled = demo.Enabled = phase.Enabled = toggle.Enabled = loadWave.Enabled =
             echo.Enabled = free;
         save.Enabled = saveWave.Enabled = free && plot.Data != null;
+        fft.Enabled = plot.Data != null;
         cancel.Enabled = !free;
     }
     void BeginCapture()

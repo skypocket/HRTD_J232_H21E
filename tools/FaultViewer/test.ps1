@@ -9,6 +9,6 @@ try{
     $app='mcu/HC32F460/MDK-ARM/output/OTA_App/OTA_App.bin'
     if(Test-Path -LiteralPath $app){$argsList+=(Resolve-Path $app).Path}else{throw 'Build OTA_App with build-ota.ps1 first'}
     $proc=Start-Process -FilePath "$out\J232Viewer.exe" -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru
-    if($proc.ExitCode){throw "Viewer integration test failed $($proc.ExitCode)"}
-    Write-Output 'Serial log, codec, SLE echo, waveform download and archive, OTA and rollback tests passed'
+    if($proc.ExitCode){if(Test-Path "$out\test-error.log"){Get-Content -LiteralPath "$out\test-error.log"};throw "Viewer integration test failed $($proc.ExitCode)"}
+    Write-Output 'Monitor, 10000 post-OTA echoes, cancellation, percentiles, history, cursors, FFT, serial log, SLE echo, waveform, OTA and rollback tests passed'
 }finally{Pop-Location}

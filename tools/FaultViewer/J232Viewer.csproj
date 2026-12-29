@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{B6119E11-0F37-411E-9F9A-232004600001}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>J232Viewer</AssemblyName>
+    <RootNamespace>J232</RootNamespace>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputPath>..\..\build\FaultViewer\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>..\..\build\FaultViewer\obj\$(Configuration)\</IntermediateOutputPath>
+    <CodePage>65001</CodePage>
+    <DebugSymbols Condition=" '$(Configuration)' == 'Debug' ">true</DebugSymbols>
+    <Optimize Condition=" '$(Configuration)' == 'Release' ">true</Optimize>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Viewer.cs" />
+    <Compile Include="ConsolePanel.cs" />
+    <Compile Include="Protocol.cs" />
+    <Compile Include="Diagnostics.cs" />
+    <Compile Include="Bench.cs" />
+    <Compile Include="SelfTest.cs" />
+    <Compile Include="Workspace.cs" />
+    <Compile Include="History.cs" />
+    <Compile Include="Spectrum.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

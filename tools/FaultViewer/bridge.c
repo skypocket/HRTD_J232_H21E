@@ -156,6 +156,7 @@ static void exchange(void)
     if (msg.opcode == J232_RESET && result[0] == 0U) {
         assert(update_reset_pending());
         boot_tests();
+        s_state = (transfer_t){0}; /* 复位后 MCU 丢失旧会话，Client 仍保留路由。 */
         s_mode = 1;
     }
     h21e_record_t tx = {.type = H21E_DATA_TX, .token = ++s_seq};
@@ -208,6 +209,12 @@ int main(void)
         s_received = false;
         s_answered = false;
         s_now += 1000U;
+        /* 与采集端一致，长测在双向窗口到期前申请下一个窗口。 */
+        if (s_now + 500000U >= s_server.closed) {
+            j232_write_le32(window.payload, ++window.token);
+            server_set_window(&s_server, &window, s_now, &report);
+            assert(server_poll_window(&s_server, s_now, window.payload[4], &report));
+        }
         for (size_t i = 0; line[i] && line[i] != '\n' && line[i] != '\r'; i += 2U) {
             char hex[3] = {line[i], line[i + 1], 0};
             assert(hd21e_client_feed_uart(&s_client, (uint8_t)strtoul(hex, NULL, 16), s_now) == OK);

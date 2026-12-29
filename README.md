@@ -13,7 +13,7 @@
 | 使用 VS Code 和 EIDE | [ACQ_HC32F460.code-workspace](ACQ_HC32F460.code-workspace) | 从仓库根目录打开，工程配置位于 `.eide/` |
 | 编译星闪采集侧 | [wireless/server](wireless/server/sdk/H21E_SERVER.hiproj) | HiSpark 目标 `standard-bs21e-1100e` |
 | 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
-| 串口直发、星闪回环、日志保存、录波和 MCU 升级 | [操作说明](DESIGN.md#windows-上位机) · [上位机源码](tools/FaultViewer/)，运行 `pwsh -File tools/FaultViewer/build.ps1` |
+| Windows 星闪联调工作台 | [Visual Studio 工程](tools/FaultViewer/J232Viewer.sln) 和 [操作说明](DESIGN.md#windows-上位机) | 运行 `pwsh -File tools/FaultViewer/build.ps1`。支持五路监测、串口透传、压力测试、历史录波、频谱和 MCU 升级 |
 | 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1)，首次部署使用 Boot 和偏移应用，后续无线升级仅选 `OTA_App.bin` |
 | 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
 
