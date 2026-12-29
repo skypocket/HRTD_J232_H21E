@@ -94,6 +94,10 @@ typedef struct {
     uint32_t tx_queued;                                                        /**< 已排队数。 */
     uint32_t tx_sent;                                                          /**< 已提交数。 */
     uint32_t tx_rejected;                                                      /**< 拒绝数。 */
+    uint64_t transfer_until;                                                   /**< 汇集侧单节点维护许可的本地失效微秒。 */
+    uint32_t transfer_id;                                                      /**< 非零上传或升级任务号。 */
+    uint16_t transfer_session;                                                 /**< 绑定上位机会话。 */
+    uint8_t transfer_node;                                                     /**< 当前独占传输的节点。 */
     uint32_t reports_dropped;                                                  /**< 上报丢弃数。 */
 } hd21e_client_t;
 

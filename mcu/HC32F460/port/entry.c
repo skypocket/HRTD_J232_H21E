@@ -23,7 +23,11 @@
  ******************************************************************************/
 #include "main.h"
 #include "acq_app.h"
+#include "update.h"
 
+#if ACQ_OTA && !defined(ACQ_BOOT)
+__attribute__((section("APP_TAG"), used)) const uint32_t app_tag[2] = {FW_TARGET, FW_APP};
+#else
 /**
  * @brief ICG parameters configuration
  */
@@ -53,6 +57,28 @@ __root static const uint32_t u32ICG[] =
 };
 // clang-format on
 
+#endif
+
+#if defined(ACQ_BOOT)
+/** @brief 切到应用栈后直接跳转，不再访问引导程序栈。 @param[in] sp 初始栈顶。 @param[in] pc Thumb 复位入口。 */
+__attribute__((naked, noreturn)) static void launch(uint32_t sp, uint32_t pc)
+{
+    __asm volatile("msr msp, r0\n bx r1");
+}
+
+/** @brief 上电阶段只允许跳转到已检查的应用区。 @return 永不返回。 */
+int32_t main(void)
+{
+    if (update_boot()) {
+        const uint32_t *vectors = (const uint32_t *)FW_APP;
+        SCB->VTOR               = FW_APP;
+        __DSB();
+        __ISB();
+        launch(vectors[0], vectors[1]);
+    }
+    for (;;) __WFI();
+}
+#else
 /**
  * @brief 完成板级初始化后运行原采集应用，低功耗档在事件之间暂停 CPU。
  * @return 固件持续执行，不返回。
@@ -72,3 +98,4 @@ int32_t main(void)
 #endif
     }
 }
+#endif

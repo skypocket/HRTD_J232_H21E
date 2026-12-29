@@ -1,0 +1,94 @@
+/** @file transfer.c @brief 只读快照按偏移分块，重复读取同一块不推进游标。 */
+#include "transfer.h"
+#include "j232_endian.h"
+#include "sampling.h"
+#include "update.h"
+#include <string.h>
+
+/** @brief 返回纯样本字节数。 @param[in] aux 是否包含同次四路录波。 @return 主通道在前，四路交织在后。 */
+static uint32_t total_bytes(bool aux)
+{
+    return 2U * (BENCH_RECORD_FRAMES + (aux ? AUX_FRAMES * AUX_CHANNELS : 0U));
+}
+
+/** @brief 验证上传许可或返回升级处理结果。
+ * @param[in,out] s 单会话状态。 @param[in] src 借用的快照。 @param[in] session 汇集会话。
+ * @param[in] now 本地微秒。 @param[in] m 请求。 @param[out] dst 回复正文。 @param[out] n 正文字节数。 @return 协议状态。 */
+static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t session, uint64_t now, const business_message_t *m, uint8_t *dst, uint16_t *n)
+{
+    const bench_record_t *w = src->wave;
+    const uint8_t *p        = m->body;
+    if (s->id != 0U && now >= s->expiry) *s = (transfer_t){0};
+    if (m->opcode == J232_INFO && m->length == 0U) return update_command(J232_INFO, p, 0U, dst, n);
+    if (m->opcode == J232_OFFER && m->length == 0U) {
+        if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES) return J232_UNAVAILABLE;
+        j232_write_le32(dst, w->consumed_fault);
+        j232_write_le32(dst + 4, src->rate);
+        j232_write_le32(dst + 8, BENCH_RECORD_FRAMES);
+        j232_write_le32(dst + 12, BENCH_RECORD_PRE_FRAMES);
+        j232_write_le32(dst + 16, ACQ_AUX_RATE_HZ);
+        j232_write_le32(dst + 20, src->aux ? AUX_FRAMES : 0U);
+        j232_write_le32(dst + 24, AUX_PRE);
+        j232_write_le32(dst + 28, (uint32_t)w->event_tick);
+        j232_write_le32(dst + 32, (uint32_t)(w->event_tick >> 32U));
+        *n = 36U;
+        return J232_OK;
+    }
+    if (m->length < 4U) return J232_INVALID;
+    const uint32_t id = j232_read_le32(p);
+    if (id == 0U) return J232_INVALID;
+    if (s->id != 0U && (s->id != id || s->session != session)) return J232_BUSY;
+    if (m->opcode == J232_GRANT && m->length == 12U) {
+        const uint32_t rec = j232_read_le32(p + 4);
+        if (s->maintenance || (s->id && s->record != rec)) return J232_BUSY;
+        if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES || w->consumed_fault != rec ||
+            j232_read_le32(p + 8) != total_bytes(src->aux != NULL)) return J232_CHANGED;
+        s->record = rec;
+        s->aux    = src->aux != NULL;
+    } else if (m->opcode == J232_BEGIN) {
+        if (s->id && !s->maintenance) return J232_BUSY;
+        const uint8_t result = update_command(J232_BEGIN, p, m->length, dst, n);
+        if (result != J232_OK) return result;
+        s->maintenance = true;
+    } else {
+        if (!s->id) return J232_DENIED;
+        if (m->opcode == J232_CLOSE && m->length == 4U) {
+            *s = (transfer_t){0};
+            return J232_OK;
+        }
+        if (s->maintenance && m->opcode >= J232_WRITE && m->opcode <= J232_RESET) {
+            const uint8_t result = update_command((uint8_t)m->opcode, p, m->length, dst, n);
+            if (result != J232_OK) return result;
+        } else if (!s->maintenance && m->opcode == J232_READ && m->length == 12U) {
+            if (w->state != BENCH_RECORD_COMPLETE || w->consumed_fault != s->record ||
+                j232_read_le32(p + 4) != s->record || (s->aux && !src->aux)) return J232_CHANGED;
+            const uint32_t offset = j232_read_le32(p + 8);
+            const uint32_t total  = total_bytes(s->aux);
+            if (offset >= total || offset % J232_BLOCK != 0U) return J232_INVALID;
+            const uint32_t count = total - offset < J232_BLOCK ? total - offset : J232_BLOCK;
+            memcpy(dst, p, 12U);
+            for (uint32_t i = 0U; i < count; i += 2U) {
+                const uint32_t j     = (offset + i) / 2U;
+                const uint16_t value = j < BENCH_RECORD_FRAMES ? w->samples[j] : src->aux[j - BENCH_RECORD_FRAMES];
+                j232_write_le16(dst + 12U + i, value);
+            }
+            *n = (uint16_t)(count + 12U);
+        } else
+            return J232_INVALID;
+    }
+    s->session = session;
+    s->id      = id;
+    s->expiry  = now + J232_IDLE_US;
+    return J232_OK;
+}
+
+/** @brief 业务主循环调用，错误仅输出状态字节。 @param[in,out] state 会话。 @param[in] src 录波。
+ * @param[in] session 会话号。 @param[in] now 单调微秒。 @param[in] msg 消息。 @param[out] out 回复。 @return 回复字节数。 */
+uint16_t transfer_handle(transfer_t *state, const transfer_source_t *src, uint16_t session, uint64_t now, const business_message_t *msg, uint8_t *out)
+{
+    uint16_t n = 0U;
+    out[0]     = session == 0U || !msg->transaction || !msg->counter || (msg->length && !msg->body)
+                     ? J232_INVALID
+                     : execute(state, src, session, now, msg, out + 1, &n);
+    return out[0] == J232_OK ? (uint16_t)(n + 1U) : 1U;
+}

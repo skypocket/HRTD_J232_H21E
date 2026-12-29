@@ -1,6 +1,7 @@
 /** @file sampling.c @brief HC32 定时采样、PPS/故障锁存和录波环。 */
 #include "main.h"
 #include "sampling.h"
+#include "aux_window.h"
 #include "device/os.h"
 #include "hc32_ll.h"
 
@@ -112,13 +113,67 @@ static void bind_irq(IRQn_Type irq, en_int_src_t source, void (*callback)(void))
     NVIC_EnableIRQ(irq);
 }
 
+static volatile uint16_t s_aux[AUX_RING][AUX_CHANNELS] __attribute__((section(".bss.adc2"), aligned(4)));
+static stc_dma_llp_descriptor_t s_aux_reload __attribute__((section(".bss.adc2"), aligned(32)));
+static uint16_t s_aux_saved[AUX_FRAMES * AUX_CHANNELS];
+static uint64_t s_aux_tick;
+static uint64_t s_aux_start;
+static uint32_t s_aux_seen;
+static bool s_aux_valid;
+
+/** @brief DMA2 每次扫描搬运 DR0 至 DR3，源地址每四个半字回卷，目标按整环回卷。 @return DMA 已经就绪时为真。 */
+static bool arm_aux(void)
+{
+    const stc_dma_init_t cfg = {
+        .u32SrcAddr = (uint32_t)&CM_ADC2->DR0, .u32DestAddr = (uint32_t)s_aux, .u32TransCount = AUX_RING, .u32BlockSize = AUX_CHANNELS, .u32DataWidth = DMA_DATAWIDTH_16BIT, .u32SrcAddrInc = DMA_SRC_ADDR_INC, .u32DestAddrInc = DMA_DEST_ADDR_INC};
+    const stc_dma_repeat_init_t rpt = {.u32Mode = DMA_RPT_SRC, .u32SrcCount = AUX_CHANNELS};
+    const stc_dma_llp_init_t llp    = {.u32State = DMA_LLP_ENABLE, .u32Mode = DMA_LLP_WAIT, .u32Addr = (uint32_t)&s_aux_reload};
+    s_aux_reload                    = (stc_dma_llp_descriptor_t){
+        .SARx = cfg.u32SrcAddr, .DARx = cfg.u32DestAddr, .DTCTLx = (AUX_RING << DMA_DTCTL_CNT_POS) | AUX_CHANNELS, .RPTx = AUX_CHANNELS, .LLPx = llp.u32Addr, .CHCTLx = DMA_DATAWIDTH_16BIT | DMA_SRC_ADDR_INC | DMA_DEST_ADDR_INC | DMA_RPT_SRC | DMA_LLP_ENABLE};
+    __DMB();
+    return DMA_Init(CM_DMA2, DMA_CH0, &cfg) == LL_OK && DMA_RepeatInit(CM_DMA2, DMA_CH0, &rpt) == LL_OK &&
+           DMA_LlpInit(CM_DMA2, DMA_CH0, &llp) == LL_OK && DMA_ChCmd(CM_DMA2, DMA_CH0, ENABLE) == LL_OK;
+}
+
+/** @brief 以故障硬件时间定位 ADC2 帧。主循环等后窗齐全，再核对 DMA 游标，拒绝跨圈和跨纪元数据。
+ * @param[in] now 当前计数，单位为 16 MHz tick。 */
+static void capture_aux(uint64_t now)
+{
+    if (s_aux_seen == s_state.fault_count) return;
+    sampling_state_t state = {0};
+    sampling_get_state(&state);
+    const uint32_t cursor     = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
+    uint64_t index            = 0U;
+    const aux_result_t result = aux_window(s_aux_start, state.fault_tick, now, cursor, &index);
+    if (result == AUX_WAIT) return;
+    s_aux_seen = state.fault_count;
+    if (result != AUX_READY) return;
+    s_aux_valid = false;
+    for (uint32_t i = 0U; i < AUX_FRAMES; ++i) {
+        const uint32_t row = ((uint32_t)index + i) & (AUX_RING - 1U);
+        for (uint32_t ch = 0U; ch < AUX_CHANNELS; ++ch) s_aux_saved[i * AUX_CHANNELS + ch] = s_aux[row][ch];
+    }
+    if (sampling_now_us() * TICKS_PER_US >= s_aux_start + (index + AUX_RING) * AUX_TICKS ||
+        DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) return;
+    s_aux_tick  = state.fault_tick;
+    s_aux_valid = true;
+}
+
+/** @brief 按捕获时间匹配四路快照。 @param[in] tick 故障硬件时刻。 @return 主循环借用的交织样本或空指针。 */
+const uint16_t *sampling_aux_record(uint64_t tick)
+{
+    return s_aux_valid && s_aux_tick == tick ? s_aux_saved : NULL;
+}
+
 /** @brief 配置 TMR6 硬件触发、ADC1 单次转换、DMA 请求和两路硬件捕获。 */
 void sampling_init(void)
 {
-    FCG_Fcg0PeriphClockCmd(FCG0_PERIPH_DMA1 | FCG0_PERIPH_AOS, ENABLE);
-    FCG_Fcg2PeriphClockCmd(FCG2_PERIPH_TMR6_1 | FCG2_PERIPH_TMR6_2, ENABLE);
-    FCG_Fcg3PeriphClockCmd(FCG3_PERIPH_ADC1, ENABLE);
+    FCG_Fcg0PeriphClockCmd(FCG0_PERIPH_DMA1 | FCG0_PERIPH_DMA2 | FCG0_PERIPH_AOS, ENABLE);
+    FCG_Fcg2PeriphClockCmd(FCG2_PERIPH_TMR6_1 | FCG2_PERIPH_TMR6_2 | FCG2_PERIPH_TMR6_3, ENABLE);
+    FCG_Fcg3PeriphClockCmd(FCG3_PERIPH_ADC1 | FCG3_PERIPH_ADC2, ENABLE);
     DMA_Cmd(CM_DMA1, ENABLE);
+    DMA_Cmd(CM_DMA2, ENABLE);
+    GPIO_AnalogCmd(GPIO_PORT_A, GPIO_PIN_04 | GPIO_PIN_05 | GPIO_PIN_06 | GPIO_PIN_07, ENABLE);
     GPIO_AnalogCmd(GPIO_PORT_A, GPIO_PIN_01, ENABLE);
     GPIO_SetFunc(GPIO_PORT_A, GPIO_PIN_09, GPIO_FUNC_3);
     GPIO_SetFunc(GPIO_PORT_B, GPIO_PIN_00, GPIO_FUNC_3);
@@ -140,6 +195,17 @@ void sampling_init(void)
         TMR6_Init(CM_TMR6_2, &timer) != LL_OK || ADC_Init(CM_ADC1, &adc) != LL_OK) {
         Error_Handler();
     }
+    sample_timer.u32PeriodValue = AUX_TICKS - 1U;
+    if (TMR6_Init(CM_TMR6_3, &sample_timer) != LL_OK || ADC_Init(CM_ADC2, &adc) != LL_OK) Error_Handler();
+    for (uint8_t ch = ADC_CH0; ch <= ADC_CH3; ++ch) {
+        ADC_ChCmd(CM_ADC2, ADC_SEQ_A, ch, ENABLE);
+        ADC_SetSampleTime(CM_ADC2, ch, 56U);
+    }
+    ADC_DataRegAutoClearCmd(CM_ADC2, ENABLE);
+    AOS_SetTriggerEventSrc(AOS_ADC2_0, EVT_SRC_TMR6_3_OVF);
+    ADC_TriggerConfig(CM_ADC2, ADC_SEQ_A, ADC_HARDTRIG_EVT0);
+    AOS_SetTriggerEventSrc(AOS_DMA2_0, EVT_SRC_ADC2_EOCA);
+    TMR6_HWStartCondCmd(CM_TMR6_3, TMR6_START_COND_EVT0, ENABLE);
     TMR6_SetFunc(CM_TMR6_2, TMR6_CH_A, TMR6_PIN_CAPT_INPUT);
     TMR6_SetFunc(CM_TMR6_2, TMR6_CH_B, TMR6_PIN_CAPT_INPUT);
     TMR6_SetFilterClockDiv(CM_TMR6_2, TMR6_IO_PWMA, TMR6_FILTER_CLK_DIV64);
@@ -176,7 +242,13 @@ void sampling_init(void)
 static void stop_acquisition(uint64_t now, sampling_restart_t reason)
 {
     TMR6_HWStartCmd(CM_TMR6_1, DISABLE);
+    TMR6_HWStartCmd(CM_TMR6_3, DISABLE);
     TMR6_Stop(CM_TMR6_1);
+    TMR6_Stop(CM_TMR6_3);
+    ADC_TriggerCmd(CM_ADC2, ADC_SEQ_A, DISABLE);
+    (void)ADC_Stop(CM_ADC2);
+    (void)DMA_ChCmd(CM_DMA2, DMA_CH0, DISABLE);
+    DMA_ClearErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0);
     ADC_TriggerCmd(CM_ADC1, ADC_SEQ_A, DISABLE);
     (void)ADC_Stop(CM_ADC1);
     (void)DMA_ChCmd(CM_DMA1, DMA_CH0, DISABLE);
@@ -198,6 +270,7 @@ static void stop_acquisition(uint64_t now, sampling_restart_t reason)
  */
 static bool arm_acquisition(uint64_t start)
 {
+    if (!arm_aux()) return false;
     const stc_dma_init_t cfg = {
         .u32SrcAddr = (uint32_t)&CM_ADC1->DR1,
 #if ACQ_ADC_FAST
@@ -229,6 +302,10 @@ static bool arm_acquisition(uint64_t start)
     uint64_t now = ticks_locked();
     bool safe    = start > now + ARM_GUARD && start - now < 65536U;
     if (safe) {
+        s_aux_start = start;
+        TMR6_SetCountValue(CM_TMR6_3, 0U);
+        TMR6_HWStartCmd(CM_TMR6_3, ENABLE);
+        ADC_TriggerCmd(CM_ADC2, ADC_SEQ_A, ENABLE);
         TMR6_SetCountValue(CM_TMR6_1, 0U);
         TMR6_SetCompareValue(CM_TMR6_2, TMR6_CMP_REG_C, (uint16_t)start);
         TMR6_HWStartCmd(CM_TMR6_1, ENABLE);
@@ -245,9 +322,24 @@ static bool arm_acquisition(uint64_t start)
     return safe;
 }
 
+static bool s_maintenance;
+
+/** @brief 主循环切换升级状态，禁止跨擦写间隔拼接录波。 @param[in] active 暂停标志。 */
+void sampling_maintenance(bool active)
+{
+    if (s_maintenance == active) return;
+    s_maintenance      = active;
+    const uint64_t now = sampling_now_us() * TICKS_PER_US;
+    if (active)
+        stop_acquisition(now, SAMPLING_RESTART_POLL_GAP);
+    else
+        s_wait_since = now;
+}
+
 /** @brief 校验 DMA 游标并按顺序提交已就绪的 256 点块。 */
 void sampling_service(void)
 {
+    if (s_maintenance) return;
     wired_pps_capture_t capture = {0};
     sampling_get_pps_capture(&capture);
     uint64_t now = capture.now_tick;
@@ -266,10 +358,16 @@ void sampling_service(void)
         }
         return;
     }
+    if (DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) {
+        stop_acquisition(now, SAMPLING_RESTART_DMA);
+        return;
+    }
     if (now < s_state.first_tick + SAMPLING_TICKS_PER_FRAME) {
         return;
     }
     TMR6_HWStartCmd(CM_TMR6_1, DISABLE);
+    TMR6_HWStartCmd(CM_TMR6_3, DISABLE);
+    capture_aux(now);
 #if ACQ_ADC_FAST
     uint32_t pos = (CM_DMA1->MONDAR0 - (uint32_t)s_ring) / sizeof(s_ring[0]);
     if (pos > RING_FRAMES) {

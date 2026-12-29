@@ -841,9 +841,9 @@ bool h21e_fw_role_byte(uint8_t byte, uint32_t now_us, h21e_record_t *report)
         return ready;
     }
 
-    (void)hd21e_client_feed_uart(&s_client, byte, uapi_tcxo_get_us());
-
-    if (byte == '+') {
+    /* 仅帧间识别转义。镜像或波形中的连续加号属于二进制数据。 */
+    const bool between = s_client.route.uart.length == 0U;
+    if (byte == '+' && between) {
         ++s_data_plus_count;
         if (s_data_plus_count >= 3U) {
             s_data_plus_count = 0U;
@@ -853,6 +853,7 @@ bool h21e_fw_role_byte(uint8_t byte, uint32_t now_us, h21e_record_t *report)
         }
     } else {
         s_data_plus_count = 0U;
+        (void)hd21e_client_feed_uart(&s_client, byte, uapi_tcxo_get_us());
     }
 
     return hd21e_client_take_report(&s_client, report) == OK;

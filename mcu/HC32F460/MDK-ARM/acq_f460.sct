@@ -16,6 +16,7 @@ LR_IROM1 0x00000000 0x00080000 {
     }
     RW_RAM 0x20001000 0x00026000 {
         .ANY (+RW +ZI)
+        *(.bss.adc2)
         .ANY (RAMCODE)
     }
 }

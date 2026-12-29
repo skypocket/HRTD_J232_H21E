@@ -13,7 +13,7 @@ enum {
     UART_RING_US       = UART_RING * 10U,
     UART_TX_TIMEOUT_MS = 5U
 };
-#define UART_TX_DMA_ERRORS (DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0)
+#define UART_TX_DMA_ERRORS (DMA_FLAG_TRANS_ERR_CH3 | DMA_FLAG_REQ_ERR_CH3)
 static uint8_t s_rx[UART_RING] __attribute__((section(".bss.acq_dma"), aligned(4)));           /**< DMA 连续写入，任务按硬件游标消费。 */
 static uint8_t s_tx[H21E_UART_FRAME_MAX] __attribute__((section(".bss.acq_dma"), aligned(4))); /**< 线发送完成前由 DMA 独占。 */
 static uint32_t s_read;                                                                        /**< 已消费的 RX 环偏移。 */
@@ -30,15 +30,15 @@ static volatile uint32_t s_tx_aborted;                                          
 static void tx_stop_dma(void)
 {
     USART_FuncCmd(CM_USART1, USART_INT_TX_EMPTY, DISABLE);
-    CM_DMA2->CHEN = 0U;
+    CM_DMA2->CHEN &= ~DMA_CHEN_CHEN_3; /* 保留 ADC2 的 CH0。 */
 }
 
 /** @brief 末字节交给 UART 后立即撤销 DMA 请求，UART 自行送完停止位。 */
 static void tx_complete_irq(void)
 {
-    if (DMA_GetTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH0) == SET) {
+    if (DMA_GetTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3) == SET) {
         tx_stop_dma();
-        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH0);
+        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3);
         s_tx_dma_done = true;
         ++s_tx_dma_completed;
     }
@@ -60,7 +60,7 @@ void acq_uart_tx_watchdog(uint32_t now_ms)
                now_ms - s_tx_started_ms >= UART_TX_TIMEOUT_MS) {
         tx_stop_dma();
         DMA_ClearErrStatus(CM_DMA2, UART_TX_DMA_ERRORS);
-        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH0);
+        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3);
         NVIC_ClearPendingIRQ(INT005_IRQn);
         s_tx_active = false;
         ++s_tx_aborted;
@@ -120,16 +120,16 @@ bool uart6_dma_start(void)
     DMA_Cmd(CM_DMA1, ENABLE);
     DMA_Cmd(CM_DMA2, ENABLE);
     AOS_SetTriggerEventSrc(AOS_DMA1_1, EVT_SRC_USART1_RI);
-    AOS_SetTriggerEventSrc(AOS_DMA2_0, EVT_SRC_USART1_TI);
+    AOS_SetTriggerEventSrc(AOS_DMA2_3, EVT_SRC_USART1_TI);
     const stc_irq_signin_config_t tx_irq = {
-        .enIntSrc = INT_SRC_DMA2_TC0, .enIRQn = INT005_IRQn, .pfnCallback = tx_complete_irq};
+        .enIntSrc = INT_SRC_DMA2_TC3, .enIRQn = INT005_IRQn, .pfnCallback = tx_complete_irq};
     if (INTC_IrqSignIn(&tx_irq) != LL_OK) {
         return false;
     }
     NVIC_ClearPendingIRQ(INT005_IRQn);
     NVIC_SetPriority(INT005_IRQn, 2U);
     NVIC_EnableIRQ(INT005_IRQn);
-    DMA_TransCompleteIntCmd(CM_DMA2, DMA_INT_TC_CH0, ENABLE);
+    DMA_TransCompleteIntCmd(CM_DMA2, DMA_INT_TC_CH3, ENABLE);
     USART_FuncCmd(CM_USART1, USART_TX, ENABLE);
     return rx_arm();
 }
@@ -196,11 +196,11 @@ bool uart6_dma_send(const uint8_t *bytes, size_t length)
     if (length > 1U) {
         memcpy(s_tx, bytes + 1U, length - 1U);
         DMA_ClearErrStatus(CM_DMA2, UART_TX_DMA_ERRORS);
-        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH0);
+        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3);
         const stc_dma_init_t cfg = {
             .u32SrcAddr = (uint32_t)s_tx, .u32DestAddr = (uint32_t)&CM_USART1->TDR, .u32DataWidth = DMA_DATAWIDTH_8BIT, .u32BlockSize = 1U, .u32TransCount = (uint32_t)(length - 1U), .u32SrcAddrInc = DMA_SRC_ADDR_INC, .u32IntEn = DMA_INT_ENABLE};
-        if (DMA_Init(CM_DMA2, DMA_CH0, &cfg) != LL_OK ||
-            DMA_ChCmd(CM_DMA2, DMA_CH0, ENABLE) != LL_OK) {
+        if (DMA_Init(CM_DMA2, DMA_CH3, &cfg) != LL_OK ||
+            DMA_ChCmd(CM_DMA2, DMA_CH3, ENABLE) != LL_OK) {
             return false;
         }
     }

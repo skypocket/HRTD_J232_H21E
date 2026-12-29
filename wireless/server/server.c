@@ -15,7 +15,7 @@
 #include <string.h>
 
 enum {
-    WINDOW_MAX_US          = 1000000U,
+    WINDOW_MAX_US          = 10000000U,
     ALL_DIRECTIONS         = SERVER_SCAN | SERVER_RX | SERVER_TX,
     WINDOW_ACCEPTED        = 0U,
     WINDOW_OPEN            = 1U,
@@ -117,7 +117,8 @@ void server_set_window(h21e_server_t *server, const h21e_record_t *request,
     uint32_t close_after = j232_read_le32(request->payload + 9);
 
     if ((flags & ~ALL_DIRECTIONS) != 0U || open_after >= close_after ||
-        close_after > WINDOW_MAX_US) {
+        close_after > WINDOW_MAX_US ||
+        (close_after > 1000000U && flags != (SERVER_RX | SERVER_TX))) {
         return;
     }
 

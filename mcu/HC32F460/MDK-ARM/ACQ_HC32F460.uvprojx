@@ -404,6 +404,11 @@
               <FilePath>..\port\entry.c</FilePath>
             </File>
             <File>
+              <FileName>update.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\port\update.c</FilePath>
+            </File>
+            <File>
               <FileName>sampling.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\port\sampling.c</FilePath>
@@ -493,6 +498,11 @@
         <Group>
           <GroupName>Acquisition</GroupName>
           <Files>
+            <File>
+              <FileName>transfer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\common\app\transfer.c</FilePath>
+            </File>
             <File>
               <FileName>acq_app.c</FileName>
               <FileType>1</FileType>
@@ -1000,6 +1010,11 @@
               <FilePath>..\port\entry.c</FilePath>
             </File>
             <File>
+              <FileName>update.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\port\update.c</FilePath>
+            </File>
+            <File>
               <FileName>sampling.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\port\sampling.c</FilePath>
@@ -1089,6 +1104,11 @@
         <Group>
           <GroupName>Acquisition</GroupName>
           <Files>
+            <File>
+              <FileName>transfer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\common\app\transfer.c</FilePath>
+            </File>
             <File>
               <FileName>acq_app.c</FileName>
               <FileType>1</FileType>

@@ -1,0 +1,191 @@
+/** @file bridge.c @brief 离线串接上位机、双端 SLE、MCU 分块协议和 Flash 替身。 */
+#include "hd21e_client.h"
+#include "server.h"
+#include "transfer.h"
+#include "update.h"
+#include "j232_endian.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+uint8_t test_flash[0x80000];
+static hd21e_client_t s_client;
+static h21e_server_t s_server;
+static transfer_t s_state;
+static bench_record_t s_wave;
+static uint16_t s_aux[2048];
+static h21e_record_t s_down;
+static h21e_record_t s_up;
+static bool s_received;
+static bool s_answered;
+static uint32_t s_now = 100U;
+static uint32_t s_seq;
+static uint32_t s_interrupt;
+static int s_mode;
+
+/** @brief 模拟扇区擦除和指定地址的中断。 @param[in] address 扇区地址。 @return 模拟操作成功。 */
+bool test_erase(uint32_t address)
+{
+    assert(address >= FW_APP && address <= FW_META && !(address % FW_SECTOR));
+    if (s_interrupt && address == s_interrupt) {
+        s_interrupt = 0U;
+        return false;
+    }
+    memset(test_flash + address, 0xff, FW_SECTOR);
+    return true;
+}
+/** @brief 检查地址和擦除状态。 @param[in] address 对齐地址。 @param[in] value 新数据。 @return 模拟写入成功。 */
+bool test_write(uint32_t address, uint32_t value)
+{
+    assert(address >= FW_APP && address < FW_META + FW_SECTOR && j232_read_le32(test_flash + address) == UINT32_MAX);
+    j232_write_le32(test_flash + address, value);
+    return true;
+}
+/** @brief 向实际 Server 重组器提交下行分段。 @param[in] ctx 未用。 @param[in] data 分段。 @param[in] n 字节数。 @return 模拟空口受理。 */
+static bool down(void *ctx, const uint8_t *data, size_t n)
+{
+    (void)ctx;
+    s_received = server_receive_value(&s_server, s_now, data, n, &s_down);
+    return true;
+}
+/** @brief 向实际 Client 重组器提交上行分段。 @param[in] ctx 未用。 @param[in] data 分段。 @param[in] n 字节数。 @return 模拟空口受理。 */
+static bool up(void *ctx, const uint8_t *data, size_t n)
+{
+    (void)ctx;
+    const h21e_client_rx_t rx = {.data = data, .length = n, .now_us = s_now};
+    s_answered                = client_receive_value(&s_client.route, 1U, 1U, &rx, &s_up);
+    return true;
+}
+/** @brief 覆盖禁止越权、失效记录、任务过期和无效镜像。 */
+static void branch_tests(void)
+{
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U};
+    transfer_t state            = {0};
+    uint8_t p[16]               = {0};
+    uint8_t reply[160]          = {0};
+    business_message_t m        = {.transaction = 1, .counter = 1, .opcode = J232_READ, .body = p, .length = 12};
+    j232_write_le32(p, 7);
+    j232_write_le32(p + 4, 23);
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_DENIED);
+    m.opcode = J232_GRANT;
+    j232_write_le32(p + 8, 19456);
+    assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 1 && reply[0] == 0);
+    m.opcode = J232_READ;
+    j232_write_le32(p + 8, 0);
+    assert(transfer_handle(&state, &src, 3, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
+    j232_write_le32(p + 8, UINT32_MAX);
+    assert(transfer_handle(&state, &src, 2, 4, &m, reply) == 1 && reply[0] == J232_INVALID);
+    j232_write_le32(p + 8, 0);
+    ++s_wave.consumed_fault;
+    assert(transfer_handle(&state, &src, 2, 5, &m, reply) == 1 && reply[0] == J232_CHANGED);
+    --s_wave.consumed_fault;
+    assert(transfer_handle(&state, &src, 2, 2 + J232_IDLE_US, &m, reply) == 1 && reply[0] == J232_DENIED);
+    uint16_t n = 0;
+    j232_write_le32(p + 4, FW_TARGET);
+    j232_write_le32(p + 8, FW_SIZE + 1U);
+    assert(update_command(J232_BEGIN, p, 16, reply, &n) == J232_BAD_IMAGE);
+    j232_write_le32(p + 8, 1152);
+    assert(update_command(J232_BEGIN, p, 16, reply, &n) == J232_OK);
+    assert(update_command(J232_SEAL, p, 4, reply, &n) == J232_BAD_IMAGE);
+    assert(update_command(J232_RESET, p, 4, reply, &n) == J232_INVALID);
+    assert(update_command(J232_WRITE, p, 16, reply, &n) == J232_INVALID);
+}
+/** @brief 从同一份暂存快照分别模拟中断、回退和确认。 */
+static void boot_tests(void)
+{
+    static uint8_t before[sizeof(test_flash)];
+    memcpy(before, test_flash, sizeof(test_flash));
+    s_interrupt = FW_BACKUP + FW_SECTOR;
+    assert(update_boot());
+    assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    assert(update_boot());
+    assert(update_boot());
+    assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    memcpy(test_flash, before, sizeof(test_flash));
+    s_interrupt = FW_APP + FW_SECTOR;
+    assert(update_boot());
+    assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    memcpy(test_flash, before, sizeof(test_flash));
+    test_flash[FW_STAGE + 40] ^= 1;
+    assert(update_boot() && memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    memcpy(test_flash, before, sizeof(test_flash));
+    assert(update_boot());
+    assert(!memcmp(test_flash + FW_APP, before + FW_STAGE, j232_read_le32(test_flash + FW_META)));
+    assert(update_confirm() && update_boot());
+    assert(!memcmp(test_flash + FW_APP, before + FW_STAGE, j232_read_le32(test_flash + FW_META)));
+}
+/** @brief 将下行业务交给 MCU 并通过 Server 回传，指定两块故意破坏 CRC 以验证重传。 */
+static void exchange(void)
+{
+    assert(s_received && s_down.type == H21E_DATA_RX);
+    business_message_t msg = {0};
+    const uint8_t *p       = s_down.payload;
+    assert(business_message_parse(p + 8U, j232_read_le16(p + 6), &msg));
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U};
+    uint8_t result[160]         = {0};
+    const uint16_t n            = transfer_handle(&s_state, &src, j232_read_le16(p), s_now, &msg, result);
+    if (msg.opcode == J232_RESET && result[0] == 0U) {
+        assert(update_reset_pending());
+        boot_tests();
+        s_mode = 1;
+    }
+    h21e_record_t tx = {.type = H21E_DATA_TX, .token = ++s_seq};
+    j232_write_le32(tx.payload, s_server.window_id);
+    j232_write_le16(tx.payload + 4, j232_read_le16(p));
+    tx.payload[6] = 1U;
+    j232_write_le16(tx.payload + 8, (uint16_t)s_seq);
+    size_t size = 0;
+    assert(business_message_encode((uint8_t)(msg.opcode | 128U), msg.transaction, s_seq, result, n, tx.payload + 12, 256, &size));
+    j232_write_le16(tx.payload + 10, (uint16_t)size);
+    tx.length                  = (uint16_t)(12U + size);
+    const h21e_server_tx_t cfg = {.node = 1, .now_us = s_now, .worst_us = 1000U, .sender = {.max_value = 80, .submit = up}};
+    assert(server_submit_data(&s_server, &cfg, &tx) == H21E_SEND_ACCEPTED);
+    assert(s_answered);
+    uint8_t wire[H21E_UART_FRAME_MAX] = {0};
+    size                              = h21e_encode_uart(&s_up, wire);
+    if (s_seq == 5U || s_seq == 180U) wire[size - 1U] ^= 1U;
+    printf("AA0001");
+    for (size_t i = 0; i < size; ++i) printf("%02X", wire[i]);
+    putchar('\n');
+    fflush(stdout);
+}
+/** @brief 使用标准输入输出与上位机测试进程交互，不接触串口。 @return 所有断言通过时为零。 */
+int main(void)
+{
+    memset(test_flash, 0xff, sizeof(test_flash));
+    j232_write_le32(test_flash + FW_APP, 0x20008000U);
+    j232_write_le32(test_flash + FW_APP + 4, FW_APP + 0x441U);
+    j232_write_le32(test_flash + FW_APP + FW_TAG_OFFSET, FW_TARGET);
+    j232_write_le32(test_flash + FW_APP + FW_TAG_OFFSET + 4U, FW_APP);
+    s_wave.state          = BENCH_RECORD_COMPLETE;
+    s_wave.saved          = BENCH_RECORD_FRAMES;
+    s_wave.consumed_fault = 23U;
+    for (size_t i = 0; i < BENCH_RECORD_FRAMES; ++i) s_wave.samples[i] = (uint16_t)(i % 4096U);
+    for (size_t i = 0; i < 2048; ++i) s_aux[i] = (uint16_t)i;
+    branch_tests();
+    assert(hd21e_client_init(&s_client, NULL) == OK && hd21e_client_start(&s_client) == OK);
+    const h21e_sender_t sender = {.submit = down, .max_value = 80};
+    assert(client_set_peer(&s_client.route, 1, 1, &sender));
+    h21e_record_t report = {0};
+    server_set_ready(&s_server, true, &report);
+    h21e_record_t window = {.type = H21E_WINDOW_SET, .token = 1, .length = 13};
+    j232_write_le32(window.payload, 1);
+    window.payload[4] = SERVER_RX | SERVER_TX;
+    j232_write_le32(window.payload + 9, J232_IDLE_US);
+    server_set_window(&s_server, &window, 0, &report);
+    assert(server_poll_window(&s_server, s_now, window.payload[4], &report));
+    char line[600] = {0};
+    while (fgets(line, sizeof(line), stdin)) {
+        s_received = false;
+        s_answered = false;
+        s_now += 1000U;
+        for (size_t i = 0; line[i] && line[i] != '\n' && line[i] != '\r'; i += 2U) {
+            char hex[3] = {line[i], line[i + 1], 0};
+            assert(hd21e_client_feed_uart(&s_client, (uint8_t)strtoul(hex, NULL, 16), s_now) == OK);
+        }
+        assert(hd21e_client_take_report(&s_client, &report) == OK && report.payload[0] == 0);
+        exchange();
+    }
+    return s_mode || s_seq < 160U ? 0 : 1;
+}

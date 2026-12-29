@@ -11,7 +11,7 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 
 实际功能以 Keil Define 为准。若 Debug 目标也设为 `ACQ_LOW_POWER=1`，需改为 `0` 并重新编译才能使用调试命令。低功耗目标不初始化 USART3 和状态灯 GPIO。USB、SDIO、CAN、SPI、I²C 及其他未使用外设保持时钟关闭。连续 ADC、DMA、定时器和业务 USART 保持运行，WFI 暂停 CPU。SysTick 保留 1 ms 调度节拍。
 
-## 首轮验证接线
+## 开发版接线
 
 | 信号 | HC32 引脚 | 功能 |
 | --- | --- | --- |
@@ -24,7 +24,8 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 | READY | PC3 | 输入 ← Server GPIO26 |
 | 模组复位 | PB10 | 低有效输出，模组复位脚接出时使用 |
 | 调试串口 | PC7／PC8 | USART3 TX／RX，115200、8N1，调试目标启用。验证板不插 TF 卡 |
-| 状态灯 | PA6 | 调试目标启用 |
+| 电池电压、暂态电流、电场、工频电流 | PA4、PA5、PA6、PA7 | ADC2 CH0 至 CH3，12 位顺序扫描，每路 12.8 kS/s |
+| 状态灯 | PC13 | 调试目标启用。旧板须断开 PA6 上的 LED 负载 |
 
 无线串口为 1 Mbit/s、8N1。三端共地。模拟信号源接 AVSS，输入限制在实测 VREFL 至 VREFH 内。
 
@@ -56,12 +57,16 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 测试 1 MS/s 时，在当前目标的 Define 中保留原有芯片和驱动宏，设置 `ACQ_ADC_RATE_HZ=1000000,ACQ_SYSCLK_MHZ=64`。若已有同名宏，直接修改其值。依次将 `ACQ_SYSCLK_MHZ` 改为 64、32、16、8 并分别全量编译。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 每 61.44 ms 回绕时及无线收发期间有无丢点。
 
-两路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。1 MS/s 档下，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在该档约每 71.6 分钟触发一次采样重启。
+三路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。1 MS/s 档下，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在该档约每 71.6 分钟触发一次采样重启。
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。三档均使用片内 HRC，实际采样率和串口波特率随 HRC 精度变化。
 
-Timer6_2 负责 PPS 和故障硬件捕获，并用比较事件启动 Timer6_1。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH0 发送。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。
+Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH3 发送。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。
 
 PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔 0.5 s，正常的整秒锁定窗口为标称值 ±8 ms。该门限覆盖片内 HRC 与 Client 软件 PPS 的误差。PPS 周期接近 1 s 时，可用 `timing` 的 `period_ticks` 除以上表的每点计数，估算每秒触发次数。应同时检查帧计数和重启次数，确认 ADC 与 DMA 持续工作。`reason=poll_gap` 表示主循环错过一圈 DMA 游标的核对期限，`gap_us` 为重启时的服务间隔。
 
-本工程为独立验证镜像，运行路径覆盖 ADC 采样、故障录波、PPS 时隙和 H21E 业务。CMT2300A、板载存储和量产 Bootloader 未接入。采样波形、首帧相位、无线握手及实际 MCU 功耗属于台架实测项目。
+## 读回与升级
+
+ADC2 以 1,024 帧为一圈。故障时保存前 128 帧、后 384 帧。运行上位机后，选择汇集端串口和相别，单击“读取故障”。[设计文档](../../DESIGN.md) 给出五路数据的时间轴、独占许可、故障样本格式和上板检查项。
+
+Debug 与 LowPower 可独立直烧。需要无线升级时，运行 `pwsh -File mcu/HC32F460/build-ota.ps1`，首次部署使用 OTA_Boot 和 OTA_App。无线升级只发送 `OTA_App.bin`。升级期间暂停录波。当前为未加密的开发方案，仅限隔离台架。

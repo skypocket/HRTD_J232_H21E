@@ -13,6 +13,7 @@
 #include "hd21e_f407.h"
 
 #include "hd21e.h"
+#include "j232_transfer.h"
 #include "main.h"
 #include "sampling.h"
 #include "uart6_dma.h"
@@ -130,7 +131,7 @@ status_t hd21e_f407_bind(void)
     }
 
     s_config = (hd21e_config_t){
-        .node    = 1U,
+        .node    = ACQ_NODE,
         .session = 0x1234U,
         .io      = {
             .ctx      = NULL,

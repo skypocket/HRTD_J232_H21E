@@ -4,12 +4,17 @@
 
 ## 工程入口
 
+[采样、授权上传、Windows 上位机和 MCU OTA 设计](DESIGN.md) 记录当前协议、引脚与分区。同步录波提醒仅完成设计。PA6 已改为电场输入，状态灯移至 PC13。
+
+
 | 任务 | 入口 | 说明 |
 | --- | --- | --- |
 | 编译采集固件 | [Keil 工程](mcu/HC32F460/MDK-ARM/ACQ_HC32F460.uvprojx) | Arm Compiler 6，目标为 `ACQ_F460_Debug` 和 `ACQ_F460_LowPower` |
 | 使用 VS Code 和 EIDE | [ACQ_HC32F460.code-workspace](ACQ_HC32F460.code-workspace) | 从仓库根目录打开，工程配置位于 `.eide/` |
 | 编译星闪采集侧 | [wireless/server](wireless/server/sdk/H21E_SERVER.hiproj) | HiSpark 目标 `standard-bs21e-1100e` |
 | 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
+| 读取故障和维护 MCU | [上位机源码](tools/FaultViewer/)，运行 `pwsh -File tools/FaultViewer/build.ps1` |
+| 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1)，首次部署使用 Boot 和偏移应用，后续无线升级仅选 `OTA_App.bin` |
 | 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
 
 Keil 固件输出到 `mcu/HC32F460/MDK-ARM/output/<目标名>/`，EIDE 输出到 `build/eide/`。构建前核对目标宏，尤其是 `ACQ_LOW_POWER`、`ACQ_SYSCLK_MHZ` 和 `ACQ_ADC_RATE_HZ`。历史记录中的参数只适用于对应测试。新检出后需要从同版 HiSpark SDK 补齐两端各自的 `sdk/tools/bin/compiler/`。

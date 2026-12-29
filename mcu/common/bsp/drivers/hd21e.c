@@ -17,7 +17,7 @@
 #include <string.h>
 
 enum {
-    HD21E_WINDOW_MAX_US    = 1000000U,
+    HD21E_WINDOW_MAX_US    = 10000000U,
     HD21E_POLL_BYTES       = 64U,
     HD21E_POLL_INTERVAL_US = 1000U,
     HD21E_READY_SCAN       = 1U,

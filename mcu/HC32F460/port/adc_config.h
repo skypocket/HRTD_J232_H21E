@@ -1,7 +1,8 @@
-/** @file adc_config.h @brief F460 单通道采样配置。Keil Define 可覆盖默认值。 */
+/** @file adc_config.h @brief F460 双 ADC 采样配置。Keil Define 可覆盖默认值。 */
 #ifndef ACQ_F460_ADC_CONFIG_H
 #define ACQ_F460_ADC_CONFIG_H
 
+#define ACQ_AUX_RATE_HZ 12800U
 #ifndef ACQ_ADC_RATE_HZ
 #define ACQ_ADC_RATE_HZ 25600U
 #endif

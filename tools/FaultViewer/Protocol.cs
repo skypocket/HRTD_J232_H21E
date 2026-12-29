@@ -1,0 +1,331 @@
+using System;
+using System.IO;
+using System.IO.Ports;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Text;
+using System.Globalization;
+
+namespace J232
+{
+internal sealed class Wave
+{
+    public readonly uint Id, Rate, AuxRate;
+    public readonly ulong Tick;
+    public readonly int Count, Pre, AuxCount, AuxPre;
+    public readonly byte[] Header, Samples;
+    public Wave(byte[] header)
+    {
+        if (header.Length != 36) throw new InvalidDataException("故障描述长度错误");
+        Header = header;
+        Id = Wire.U(header, 0);
+        Rate = Wire.U(header, 4);
+        Count = (int)Wire.U(header, 8);
+        Pre = (int)Wire.U(header, 12);
+        AuxRate = Wire.U(header, 16);
+        AuxCount = (int)Wire.U(header, 20);
+        AuxPre = (int)Wire.U(header, 24);
+        Tick = BitConverter.ToUInt64(header, 28);
+        if (Rate == 0 || Rate > 2000000 || Count <= 0 || Count > 65536 || Pre < 0 || Pre >= Count || AuxCount < 0 ||
+            AuxCount > 65536 ||
+            (AuxCount != 0 && (AuxRate == 0 || AuxRate > 100000 || AuxPre < 0 || AuxPre >= AuxCount)))
+            throw new InvalidDataException("采样参数超限");
+        Samples = new byte[2 * (Count + 4 * AuxCount)];
+    }
+    public int Read(int channel, int index)
+    {
+        return BitConverter.ToUInt16(Samples, 2 * (channel == 0 ? index : Count + 4 * index + channel - 1));
+    }
+    public void Export(string path)
+    {
+        using (var f = new StreamWriter(path, false, new UTF8Encoding(true)))
+        {
+            f.WriteLine("故障编号,捕获tick,通道,样本序号,相对时间ms,ADC原码");
+            for (int ch = 0; ch < 5; ++ch)
+                for (int i = 0; i < (ch == 0 ? Count : AuxCount); ++i)
+                    f.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4:F6},{5}", Id, Tick, Names[ch], i,
+                        (i - (ch == 0 ? Pre : AuxPre)) * 1000.0 / (ch == 0 ? Rate : AuxRate), Read(ch, i)));
+        }
+    }
+    public static readonly string[] Names = { "行波电流", "电池电压", "暂态电流", "电场", "工频电流" };
+    public static Wave Demo()
+    {
+        var w = new Wave(Wire.Words(17, 1000000, 7680, 2560, 12800, 512, 128, 432100, 0));
+        for (int j = 0; j < w.Samples.Length / 2; ++j)
+        {
+            int ch = j < w.Count ? 0 : 1 + (j - w.Count) % 4;
+            int i = ch == 0 ? j : (j - w.Count) / 4;
+            double t = ch == 0 ? (i - w.Pre) / 1000.0 : (i - w.AuxPre) / 12.8;
+            double v = ch == 1 ? 3000 + 10 * Math.Sin(t) : 2048 + Math.Sin(t * 0.314 + ch) * (ch == 0 ? 40 : 820);
+            if (t >= 0 && ch != 1)
+                v += Math.Exp(-t / (ch == 0 ? 0.52 : 6)) * Math.Cos(t * (ch == 0 ? 81 : 3.7)) * (ch == 0 ? 1570 : 720);
+            w.Samples[2 * j] = (byte)(int)v;
+            w.Samples[2 * j + 1] = (byte)((int)v >> 8);
+        }
+        return w;
+    }
+}
+
+internal sealed class Wire : IDisposable
+{
+    public const uint Target = 0x4a324634;
+    readonly SerialPort port;
+    readonly byte node;
+    readonly ushort session;
+    readonly CancellationToken cancel;
+    readonly List<byte> buf = new List<byte>();
+    readonly Func<byte[], byte[]> exchange;
+    uint seq;
+    public static uint U(byte[] a, int i) { return BitConverter.ToUInt32(a, i); }
+    static ushort S(byte[] a, int i) { return BitConverter.ToUInt16(a, i); }
+    static uint NextId() { return U(Guid.NewGuid().ToByteArray(), 0) | 1U; }
+    public static byte[] Words(params uint[] words)
+    {
+        var data = new byte[words.Length * 4];
+        Buffer.BlockCopy(words, 0, data, 0, data.Length);
+        return data;
+    }
+    public static uint Crc(byte[] data, int n, uint poly)
+    {
+        uint c = 0xffffffff;
+        for (int i = 0; i < n; ++i)
+        {
+            c ^= data[i];
+            for (int j = 0; j < 8; ++j)
+                c = (c >> 1) ^ ((c & 1) != 0 ? poly : 0);
+        }
+        return ~c;
+    }
+    public Wire(string com, int baud, byte selected, CancellationToken token, Func<byte[], byte[]> test = null)
+    {
+        node = selected;
+        cancel = token;
+        session = (ushort)NextId();
+        seq = NextId();
+        exchange = test;
+        if (test != null) return;
+        port = new SerialPort(com, baud, Parity.None, 8, StopBits.One) { ReadTimeout = 70, WriteTimeout = 600 };
+        try
+        {
+            port.Open();
+            port.DiscardInBuffer();
+            port.Write("data\r");
+            Thread.Sleep(180);
+        }
+        catch
+        {
+            port.Dispose();
+            throw;
+        }
+    }
+    public void Dispose()
+    {
+        if (port != null) port.Dispose();
+    }
+    byte[] Frame(byte op, byte[] data)
+    {
+        do
+        {
+            ++seq;
+        } while ((ushort)seq == 0);
+        using (var stream = new MemoryStream()) using (var b = new BinaryWriter(stream))
+        {
+            b.Write((byte)1);
+            b.Write((byte)0x10);
+            b.Write(seq);
+            b.Write((ushort)(data.Length + 24));
+            b.Write(0U);
+            b.Write(session);
+            b.Write((byte)0);
+            b.Write(node);
+            b.Write((ushort)seq);
+            b.Write((ushort)(12 + data.Length));
+            b.Write((byte)1);
+            b.Write(op);
+            b.Write((ushort)data.Length);
+            b.Write(seq);
+            b.Write(seq);
+            b.Write(data);
+            b.Write(Crc(stream.ToArray(), (int)stream.Length, 0x82f63b78));
+            return stream.ToArray();
+        }
+    }
+    // 允许 Shell 回显、BOOT、异步 STATUS、断帧与坏 CRC 混入，按长度和 CRC32C 重新同步。
+    byte[] Parse()
+    {
+        for (int i = 0; i + 12 <= buf.Count; ++i)
+        {
+            if (buf[i] != 1 || buf[i + 1] != 0x90) continue;
+            int len = buf[i + 6] + 256 * buf[i + 7];
+            if (len < 21 || len > 264 || i + 12 + len > buf.Count) continue;
+            byte[] frame = buf.GetRange(i, 12 + len).ToArray();
+            if (Crc(frame, 8 + len, 0x82f63b78) != U(frame, 8 + len)) continue;
+            buf.RemoveRange(0, i + len + 12);
+            return frame;
+        }
+        if (buf.Count > 560) buf.RemoveRange(0, buf.Count - 280);
+        return null;
+    }
+    public byte[] Call(byte op, byte[] body, int attempts = 6)
+    {
+        for (int retry = 0; retry < attempts; ++retry)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var packet = Frame(op, body);
+            if (exchange == null)
+                port.Write(packet, 0, packet.Length);
+            else
+                buf.AddRange(exchange(packet));
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < (op == 0x40 || op == 0x4c ? 430 : 680))
+            {
+                cancel.ThrowIfCancellationRequested();
+                byte[] r = Parse();
+                if (r == null)
+                {
+                    if (exchange != null) break;
+                    try
+                    {
+                        buf.Add((byte)port.ReadByte());
+                    }
+                    catch (TimeoutException)
+                    {
+                    }
+                    continue;
+                }
+                if (S(r, 8) != session || r[10] != node || r[11] != 0 || S(r, 14) + 8 != S(r, 6) || r[16] != 1 ||
+                    r[17] != (op | 128) || S(r, 18) + 12 != S(r, 14) || U(r, 20) != seq)
+                    continue;
+                int code = r[28];
+                if (code != 0)
+                {
+                    string[] reasons = { "",
+                                         "参数错误",
+                                         "通道忙或正在试运行",
+                                         "授权已失效",
+                                         "故障记录已更新，请重读",
+                                         "Flash 写入失败",
+                                         "无完整录波或当前固件不支持 OTA",
+                                         "固件型号、向量或校验不符" };
+                    throw new InvalidDataException(code < reasons.Length ? reasons[code] : "设备拒绝请求 " + code);
+                }
+                byte[] reply = new byte[S(r, 18) - 1];
+                Array.Copy(r, 29, reply, 0, reply.Length);
+                return reply;
+            }
+        }
+        throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
+    }
+    void Release(uint id)
+    {
+        try
+        {
+            Call(0x43, Words(id), 1);
+        }
+        catch (IOException)
+        {
+        }
+        catch (TimeoutException)
+        {
+        }
+        catch (InvalidDataException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+    public Wave Fetch(Action<int, string> show)
+    {
+        show(0, "查询采集端故障记录");
+        Wave wave = new Wave(Call(0x40, new byte[0], 12));
+        uint id = NextId();
+        try
+        {
+            Call(0x41, Words(id, wave.Id, (uint)wave.Samples.Length));
+            for (int offset = 0; offset < wave.Samples.Length; offset += 128)
+            {
+                var block = Call(0x42, Words(id, wave.Id, (uint)offset));
+                int n = Math.Min(128, wave.Samples.Length - offset);
+                if (block.Length != n + 12 || U(block, 0) != id || U(block, 4) != wave.Id || U(block, 8) != offset)
+                    throw new InvalidDataException("分块身份、长度或偏移不一致");
+                Array.Copy(block, 12, wave.Samples, offset, n);
+                show(100 * (offset + n) / wave.Samples.Length,
+                     "读取故障 " + wave.Id + "   " + (offset + n) + " / " + wave.Samples.Length + " 字节");
+            }
+            return wave;
+        }
+        finally
+        {
+            Release(id);
+        }
+    }
+    public static void CheckImage(byte[] img)
+    {
+        if (img.Length < 1032 || img.Length > 131072 || img.Length % 4 != 0 || U(img, 1024) != Target ||
+            U(img, 1028) != 0x8000 || U(img, 0) <= 0x1fff8000 || U(img, 0) > 0x20027000 || U(img, 0) % 8 != 0 ||
+            U(img, 4) < 0x8408 || U(img, 4) >= 0x8000 + img.Length || U(img, 4) % 2 == 0)
+            throw new InvalidDataException("请选择 HC32F460 的 OTA_App.bin，不能使用直烧镜像、Boot 或 H21E 固件。");
+    }
+    public void Upgrade(byte[] img, Action<int, string> show)
+    {
+        CheckImage(img);
+        uint id = NextId(), crc = Crc(img, img.Length, 0xedb88320);
+        var info = Call(0x4c, new byte[0], 12);
+        if (info.Length != 13 || U(info, 0) != Target) throw new InvalidDataException("MCU 型号不符");
+        bool committed = false;
+        try
+        {
+            var start = Call(0x48, Words(id, Target, (uint)img.Length, crc));
+            if (start.Length != 4 || U(start, 0) != 0) throw new InvalidDataException("暂存区初始偏移错误");
+            for (int i = 0; i < img.Length; i += 128)
+            {
+                int n = Math.Min(128, img.Length - i);
+                var chunk = new byte[8 + n];
+                Array.Copy(Words(id, (uint)i), chunk, 8);
+                Array.Copy(img, i, chunk, 8, n);
+                var ack = Call(0x49, chunk);
+                if (ack.Length != 4 || U(ack, 0) != i + n) throw new InvalidDataException("写入进度不一致");
+                show((i + n) * 95 / img.Length, "写入 MCU 暂存区  " + (i + n) + " / " + img.Length);
+            }
+            Call(0x4a, Words(id));
+            show(96, "校验通过，准备复位。请保持供电");
+            cancel.ThrowIfCancellationRequested();
+            committed = true;
+            try
+            {
+                Call(0x4b, Words(id), 2);
+            }
+            catch (TimeoutException)
+            {
+            }
+            show(97, "等待复位、重新建链和试运行确认");
+            for (int i = 0; i < 55; ++i)
+            {
+                Thread.Sleep(700);
+                try
+                {
+                    info = Call(0x4c, new byte[0], 1);
+                    if (info.Length != 13 || U(info, 0) != Target || U(info, 4) != id || U(info, 8) != crc) continue;
+                    if (info[12] == 2)
+                    {
+                        show(100, "MCU 已确认新应用");
+                        return;
+                    }
+                    if (info[12] == 3) throw new InvalidDataException("试运行失败，已回退");
+                }
+                catch (TimeoutException)
+                {
+                }
+            }
+            throw new TimeoutException("未取得升级确认，设备状态未知。请检查连接和启动状态。");
+        }
+        finally
+        {
+            if (!committed) Release(id);
+        }
+    }
+}
+}

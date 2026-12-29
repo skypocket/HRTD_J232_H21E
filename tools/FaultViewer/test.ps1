@@ -1,0 +1,14 @@
+$ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot 'build.ps1')
+Push-Location (Join-Path $PSScriptRoot '../..')
+try{
+    $out=(Resolve-Path 'build/FaultViewer').Path
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -DACQ_OTA=1 -DOTA_TEST -Icommon/protocol -Icommon/wireless -Iwireless/client -Iwireless/server -Imcu/common/app -Imcu/common/protocol -Imcu/HC32F460/port -Imcu/common/middleware -Imcu/common tools/FaultViewer/bridge.c mcu/common/app/transfer.c mcu/HC32F460/port/update.c mcu/common/protocol/business_frame.c common/protocol/h21e_wire.c common/wireless/h21e_link.c wireless/server/server.c wireless/client/client.c wireless/client/hd21e_client.c wireless/client/hd21e_pps.c -o "$out\bridge.exe"
+    if($LASTEXITCODE){throw 'Bridge build failed'}
+    $argsList=@('--test',"$out\bridge.exe")
+    $app='mcu/HC32F460/MDK-ARM/output/OTA_App/OTA_App.bin'
+    if(Test-Path -LiteralPath $app){$argsList+=(Resolve-Path $app).Path}else{throw 'Build OTA_App with build-ota.ps1 first'}
+    $proc=Start-Process -FilePath "$out\J232Viewer.exe" -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru
+    if($proc.ExitCode){throw "Viewer integration test failed $($proc.ExitCode)"}
+    Write-Output 'Viewer, SLE, waveform download, OTA and rollback tests passed'
+}finally{Pop-Location}

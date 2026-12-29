@@ -11,6 +11,7 @@
  * 2026-12-16 初版，按 H21E 分册第 10 节建立。
  */
 #include "hd21e_client.h"
+#include "j232_transfer.h"
 #include "j232_endian.h"
 
 #include <string.h>
@@ -607,6 +608,34 @@ static status_t feed_data_record(hd21e_client_t *ctx, const h21e_record_t *reque
         return EINVAL;
     }
 
+    /* 授权传输按块等待对端回复，使用已建立的单播连接，普通命令仍按 PPS 窗口排队。 */
+    const uint8_t *msg = request->payload + H21E_TX_HEADER;
+    if (request->length >= H21E_TX_HEADER + 12U && msg[0] == 1U && j232_transfer_request(msg[1])) {
+        const uint8_t op       = msg[1];
+        const uint16_t session = j232_read_le16(request->payload + 4);
+        const uint16_t len     = j232_read_le16(msg + 2);
+        const uint32_t id      = len >= 4U && request->length >= H21E_TX_HEADER + 16U ? j232_read_le32(msg + 12) : 0U;
+        if (now_us >= ctx->transfer_until) ctx->transfer_node = 0U;
+        const bool same            = ctx->transfer_node == node && ctx->transfer_session == session && id == ctx->transfer_id;
+        const bool opening         = (op == J232_GRANT && len == 12U) || (op == J232_BEGIN && len == 16U);
+        const bool query           = (op == J232_OFFER || op == J232_INFO) && len == 0U;
+        const bool permitted       = query || (id != 0U && (same || (opening && !ctx->transfer_node)));
+        h21e_send_outcome_t result = H21E_SEND_REJECTED;
+        if (permitted && node >= 1U && node <= HD21E_CLIENT_PEER_DEPTH && session &&
+            request->length == H21E_TX_HEADER + 12U + len && j232_read_le16(request->payload + 10) == 12U + len) {
+            result = client_submit_data(&ctx->route, request);
+            if (result == H21E_SEND_ACCEPTED && !query) {
+                ctx->transfer_node    = op == J232_CLOSE ? 0U : node;
+                ctx->transfer_session = session;
+                ctx->transfer_id      = id;
+                ctx->transfer_until   = now_us + J232_IDLE_US;
+            }
+        }
+        h21e_record_t report = {0};
+        h21e_make_tx_result(&report, request->token, result);
+        (void)report_push(ctx, &report);
+        return result == H21E_SEND_ACCEPTED ? OK : EBUSY;
+    }
     status_t status = enqueue_record(ctx, request, node, now_us + 1000000U);
 
     if (status != OK) {

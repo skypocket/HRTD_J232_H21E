@@ -65,6 +65,11 @@ int main(void)
         for (const char *c = cmds[i]; *c; c++) count += h21e_fw_role_byte((uint8_t)*c, 0, &r);
         assert(count == 1 && r.type == H21E_BOOT);
         assert(h21e_fw_role_use_binary() && !osal_printk_control());
+        h21e_record_t binary             = {.type = H21E_DATA_TX, .token = 1U, .length = 15U, .payload = {[12] = '+', [13] = '+', [14] = '+'}};
+        uint8_t raw[H21E_UART_FRAME_MAX] = {0};
+        const size_t len                 = h21e_encode_uart(&binary, raw);
+        for (size_t j = 0U; j < len; ++j) (void)h21e_fw_role_byte(raw[j], 0U, &r);
+        assert(h21e_fw_role_use_binary() && !osal_printk_control());
         for (int j = 0; j < 3; j++) {
             assert(!osal_printk_control());
             h21e_fw_role_byte('+', 0, &r);

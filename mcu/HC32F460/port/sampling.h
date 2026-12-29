@@ -21,7 +21,10 @@ enum {
     SAMPLING_TICK_HZ         = 16000000U,               /**< Timer6 采样与捕获共用的标称计数频率。 */
     SAMPLING_PPS_TOLERANCE   = SAMPLING_TICK_HZ / 125U, /**< HRC 台架整秒容差 ±8 ms。 */
     SAMPLING_TICKS_PER_FRAME = SAMPLING_TICK_HZ / ACQ_ADC_RATE_HZ,
-    SAMPLING_HALF_FRAMES     = 256U
+    SAMPLING_HALF_FRAMES     = 256U,
+    AUX_CHANNELS             = 4U,
+    AUX_FRAMES               = 512U,
+    AUX_PRE                  = 128U
 };
 
 /** @brief 采样任务记录的最近一次重启原因。 */
@@ -58,11 +61,17 @@ typedef struct {
  */
 void sampling_init(void);
 
+/** @brief 主循环取最近故障的 ADC2 交织快照。 @param[in] tick 对应故障捕获时刻。 @return 未完成或已失效时为空，借用至下轮采样服务。 */
+const uint16_t *sampling_aux_record(uint64_t tick);
+
 /**
  * @brief 按 PPS 或本地计时启动采样，并发布 DMA 中已就绪的 256 点块。
  * @note 主线程循环调用，单次只处理游标快照内已完成的块。
  */
 void sampling_service(void);
+
+/** @brief 升级前同时停止两组触发，退出维护时重建采样纪元。 @param[in] active 是否暂停。 */
+void sampling_maintenance(bool active);
 
 /**
  * @brief 一致地读取当前状态和两路最近的捕获结果。

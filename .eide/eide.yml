@@ -15,6 +15,7 @@ virtualFolder:
         - path: mcu/HC32F460/port/board.c
         - path: mcu/HC32F460/port/entry.c
         - path: mcu/HC32F460/port/sampling.c
+        - path: mcu/HC32F460/port/update.c
         - path: mcu/HC32F460/port/uart_dma.c
       folders: []
     - name: XHSC LL
@@ -37,6 +38,7 @@ virtualFolder:
     - name: Acquisition
       files:
         - path: mcu/common/app/acq_app.c
+        - path: mcu/common/app/transfer.c
         - path: mcu/common/app/bench_record.c
         - path: mcu/common/app/acq_business.c
         - path: mcu/common/app/status_led.c

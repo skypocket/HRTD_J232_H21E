@@ -25,8 +25,8 @@
 #define H21E_READY_Pin        (1U << 3)
 #define H21E_NRST_GPIO_Port   1U
 #define H21E_NRST_Pin         (1U << 10)
-#define STATUS_LED_GPIO_Port  0U
-#define STATUS_LED_Pin        (1U << 6)
+#define STATUS_LED_GPIO_Port  2U
+#define STATUS_LED_Pin        (1U << 13)
 #define GPIO_PIN_SET          1U
 #define GPIO_PIN_RESET        0U
 /** @brief 初始化板级时钟及业务引脚，返回后才启动采集。 */

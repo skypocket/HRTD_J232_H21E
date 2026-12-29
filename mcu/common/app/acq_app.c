@@ -10,6 +10,11 @@
  * 2026-12-16 初版。
  */
 #include "acq_app.h"
+#include "j232_transfer.h"
+#ifdef HC32F460
+#include "transfer.h"
+#include "update.h"
+#endif
 #include "j232_endian.h"
 #include "acq_business.h"
 #include "business_frame.h"
@@ -356,7 +361,7 @@ static status_t shell_h21e_send(void *context)
 
     const radio_tx_meta_t meta = {
         .session     = 0x1234U,
-        .source      = 1U,
+        .source      = ACQ_NODE,
         .destination = 0U,
         .message_id  = (uint16_t)txn};
 
@@ -410,7 +415,7 @@ static status_t business_send(void *context, const uint8_t *frame, size_t length
 static void business_init(void)
 {
     const acq_business_cfg_t cfg = {
-        .node = 1U,
+        .node = ACQ_NODE,
 #if CONFIG_TEST_WIRED_PPS
         .arm_pps = arm_wired_pps
 #endif
@@ -534,11 +539,16 @@ static void schedule_wired_window(uint64_t now_us)
     switch (slot_action(s_wired_slots.cfg.node, true, s_wired_slots.round, offset,
                         &s_wired_slots.plan)) {
         case SLOT_UPLINK:
+#ifdef HC32F460
+            /* 无下行计划时，汇集端仍可在本相上行窗发起传输查询。 */
+            mask = HD21E_CONNECT_TX | HD21E_CONNECT_RX;
+            break;
+#endif
         case SLOT_UPLOAD_TX:
             mask = HD21E_CONNECT_TX;
             break;
         case SLOT_PLAN_RX:
-            mask = HD21E_SCAN;
+            mask = HD21E_SCAN | HD21E_CONNECT_RX;
             break;
         case SLOT_COMMAND_RX:
             mask = HD21E_SCAN | HD21E_CONNECT_RX;
@@ -550,6 +560,74 @@ static void schedule_wired_window(uint64_t now_us)
             return;
     }
     (void)radio_io_window(&s_io, window.start_us, window.end_us, mask);
+}
+#endif
+
+#ifdef HC32F460
+static transfer_t s_transfer;
+static uint64_t s_transfer_until;
+static uint64_t s_stream_window;
+static uint32_t s_link_epoch;
+
+/** @brief 替换短时隙，维持 Server 双向连接。 @param[in] now 本机单调微秒。 @return 窗口已提交或仍可用。 */
+static bool hold_window(uint64_t now)
+{
+    if (s_stream_window > now + 500000U && s_io.window_active && s_io.window_close_us == s_stream_window) return true;
+    s_stream_window = now + J232_IDLE_US;
+    return radio_io_window(&s_io, now, s_stream_window, HD21E_CONNECT_RX | HD21E_CONNECT_TX) == OK;
+}
+
+/** @brief 共用故障申请与命令应答，发送池在函数返回前复制整帧。
+ * @param[in] m 本轮业务。 @param[in] session 汇集会话。 @param[in] seq 非零上行序号。
+ * @param[in] now 当前微秒。 @return 回复入队成功。 */
+static bool transfer_reply(const business_message_t *m, uint16_t session, uint32_t seq, uint64_t now)
+{
+    const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ};
+    uint8_t body[160]                   = {0};
+    const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
+    uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
+    size_t length                       = 0U;
+    const radio_tx_meta_t meta          = {.session = session, .source = ACQ_NODE, .destination = 0U, .message_id = (uint16_t)seq};
+    const io_due_t due                  = {.not_before_us = now, .finish_by_us = now + 800000U};
+    uint32_t token                      = 0U;
+    if (business_message_encode((uint8_t)(m->opcode | J232_RESPONSE), m->transaction, seq, body, n, bytes, sizeof(bytes), &length)) {
+        return radio_io_tx_meta(&s_io, bytes, length, IO_CLASS_CONTROL, &due, &meta, &token) == OK;
+    }
+    return false;
+}
+
+/** @brief 录波齐全后主动申请上传，收到许可前只发送元数据。 @param[in] now 单调微秒。 */
+static void request_upload(uint64_t now)
+{
+    static uint64_t s_announced = 0U;
+    static uint64_t s_retry_at  = 0U;
+    if (s_transfer.id || s_bench_record.state != BENCH_RECORD_COMPLETE || now < s_retry_at ||
+        s_bench_record.event_tick == s_announced || !hd21e_f407_link_up() ||
+        now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 40000U || !hold_window(now)) return;
+    const uint32_t seq         = acq_business_next_uplink(&s_business);
+    const business_message_t m = {.opcode = J232_OFFER, .transaction = seq, .counter = seq};
+    s_retry_at                 = now + 200000U;
+    if (transfer_reply(&m, 0x1234U, seq, now)) {
+        s_announced      = s_bench_record.event_tick;
+        s_transfer_until = now + J232_IDLE_US;
+    }
+}
+
+/** @brief 主循环处理专用单播请求，按事务号回送一块，使用独立任务号隔离普通命令账本。
+ * @param[in] rx 尚未释放的接收池对象。 @param[in] now 单调微秒。 @return 是否已消费传输消息。 */
+static bool transfer_rx(const io_rx_t *rx, uint64_t now)
+{
+    if (rx->frame_type != H21E_DATA_RX || !rx->data || rx->len < H21E_RX_HEADER + BUSINESS_MESSAGE_HEADER) return false;
+    const uint8_t *p = rx->data;
+    if (!j232_transfer_request(p[H21E_RX_HEADER + 1U])) return false;
+    const uint16_t session = j232_read_le16(p);
+    business_message_t m   = {0};
+    if (!hd21e_f407_link_up() || !session || p[2] != 0U || p[3] != ACQ_NODE || j232_read_le16(p + 6) != rx->len - H21E_RX_HEADER ||
+        !business_message_parse(p + H21E_RX_HEADER, rx->len - H21E_RX_HEADER, &m) || !m.transaction || !m.counter ||
+        !hold_window(now)) return true;
+    (void)transfer_reply(&m, session, acq_business_next_uplink(&s_business), now);
+    s_transfer_until = s_transfer.id ? s_transfer.expiry : now + 1200000U;
+    return true;
 }
 #endif
 
@@ -568,7 +646,22 @@ static void radio_service(void)
 
     (void)radio_io_step(&s_io, sampling_now_us(), 8U);
 
+#ifdef HC32F460
+    hd21e_f407_status_t link = {0};
+    hd21e_f407_get_status(&link);
+    if (!link.link_up || link.link_up_count != s_link_epoch) {
+        s_transfer       = (transfer_t){0};
+        s_transfer_until = 0U;
+        s_link_epoch     = link.link_up_count;
+    }
+#endif
     while (radio_io_take_rx(&s_io, &rx) == OK) {
+#ifdef HC32F460
+        if (transfer_rx(&rx, sampling_now_us())) {
+            (void)radio_io_release(&s_io, rx.id);
+            continue;
+        }
+#endif
 #if CONFIG_TEST_WIRED_PPS
         if (rx.frame_type == H21E_COMPACT_RX) {
             accept_bench_plan(&rx);
@@ -593,6 +686,19 @@ static void radio_service(void)
 #endif
 #if CONFIG_TEST_WIRED_PPS
     uint64_t now_us = sampling_now_us();
+    priv_ledger_expire(&s_business.ledger, now_us);
+#ifdef HC32F460
+    request_upload(now_us);
+    if (now_us < s_transfer_until) {
+        if (s_transfer.id) (void)hold_window(now_us);
+        return;
+    }
+    if (s_stream_window != 0U) {
+        s_transfer      = (transfer_t){0};
+        s_stream_window = 0U;
+        (void)radio_io_window(&s_io, now_us, now_us + 200000U, HD21E_CONNECT_RX);
+    }
+#endif
     schedule_wired_window(now_us);
     service_periodic_status(now_us);
 #endif
@@ -600,7 +706,7 @@ static void radio_service(void)
 
 /**
  * @brief 每 20 ms 反映实际采样进展、SLE 链路和 PPS 状态。
- * @note 由主循环在采样与无线服务后调用，只更新 CubeMX 配置的 PB2 输出。
+ * @note 由主循环在采样与无线服务后调用，状态灯引脚由板级定义选择。
  */
 static void service_status_led(void)
 {
@@ -642,7 +748,7 @@ void acq_app_init(void)
     const slot_cfg_t slots = {
         .entries         = {{50U, 200U, 1U, true}, {250U, 400U, 2U, true}, {450U, 600U, 3U, true}},
         .tx_frame_gap_ms = 50U,
-        .node            = 1U};
+        .node            = ACQ_NODE};
     if (slot_init(&s_wired_slots, &slots) != OK) {
         acq_board_fatal();
     }
@@ -674,6 +780,9 @@ void acq_app_init(void)
  */
 void acq_app_step(void)
 {
+#if ACQ_OTA
+    sampling_maintenance(s_transfer.maintenance);
+#endif
     sampling_service();
 #if CONFIG_TEST_WIRED_PPS
     service_wired_pps();
@@ -681,6 +790,21 @@ void acq_app_step(void)
     bench_record_service(&s_bench_record);
     radio_service();
     service_status_led();
+#if ACQ_OTA
+    static uint32_t s_reset_ms = 0U;
+    static bool s_confirmed    = false;
+    const uint32_t ms          = acq_board_now_ms();
+    if (update_reset_pending()) {
+        if (!s_reset_ms)
+            s_reset_ms = ms;
+        else if (ms - s_reset_ms >= 1000U)
+            NVIC_SystemReset();
+    } else if (!s_confirmed && ms >= 5000U && hd21e_f407_link_up()) {
+        sampling_state_t state = {0};
+        sampling_get_state(&state);
+        if (state.frames >= SAMPLING_HALF_FRAMES) s_confirmed = update_confirm();
+    }
+#endif
 #if CONFIG_DEBUG_SHELL
     shell_poll_uart();
     (void)debug_shell_step(&s_shell, 0U, 16U);
