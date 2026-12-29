@@ -13,6 +13,7 @@ enum {
     J232_GRANT       = 0x41,
     J232_READ        = 0x42,
     J232_CLOSE       = 0x43,
+    J232_ECHO        = 0x44, /**< 台架回环，1 至 128 字节，不改变任务归属。 */
     J232_BEGIN       = 0x48,
     J232_WRITE       = 0x49,
     J232_SEAL        = 0x4a,
@@ -33,6 +34,6 @@ enum {
 /** @brief 判断连接单播业务是否走逐块应答路径。 @param[in] op 业务操作码。 @return 仅接受已定义的请求。 */
 static inline int j232_transfer_request(uint8_t op)
 {
-    return (op >= J232_OFFER && op <= J232_CLOSE) || (op >= J232_BEGIN && op <= J232_INFO);
+    return (op >= J232_OFFER && op <= J232_ECHO) || (op >= J232_BEGIN && op <= J232_INFO);
 }
 #endif

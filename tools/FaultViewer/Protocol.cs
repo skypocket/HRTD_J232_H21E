@@ -98,33 +98,68 @@ internal sealed class Wire : IDisposable
         }
         return ~c;
     }
-    public Wire(string com, int baud, byte selected, CancellationToken token, Func<byte[], byte[]> test = null)
+    readonly TraceBook trace;
+    readonly bool owned;
+    public Wire(string com, int baud, byte selected, CancellationToken token, Func<byte[], byte[]> test = null,
+                TraceBook log = null, SerialPort shared = null)
     {
         node = selected;
         cancel = token;
         session = (ushort)NextId();
         seq = NextId();
         exchange = test;
+        trace = log;
         if (test != null) return;
-        port = new SerialPort(com, baud, Parity.None, 8, StopBits.One) { ReadTimeout = 70, WriteTimeout = 600 };
+        owned = shared == null;
+        port = shared ?? OpenPort(com, baud);
         try
         {
-            port.Open();
-            port.DiscardInBuffer();
-            port.Write("data\r");
+            Send(Encoding.ASCII.GetBytes("data\r"));
             Thread.Sleep(180);
         }
         catch
         {
-            port.Dispose();
+            Dispose();
             throw;
         }
     }
+    internal static SerialPort OpenPort(string name, int baud)
+    {
+        var result = new SerialPort(name, baud, Parity.None, 8, StopBits.One) { ReadTimeout = 70, WriteTimeout = 1000,
+                                                                                ReadBufferSize = 65536 };
+        try
+        {
+            result.Open();
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+    internal static byte[] ReadPort(SerialPort source)
+    {
+        var bytes = new byte[Math.Min(4096, Math.Max(1, source.BytesToRead))];
+        int n = source.Read(bytes, 0, bytes.Length);
+        return n == bytes.Length ? bytes : Codec.Bytes(bytes, 0, n);
+    }
+    void Accept(byte[] bytes)
+    {
+        buf.AddRange(bytes);
+        if (trace != null) trace.Record(false, bytes);
+    }
+    void Send(byte[] packet)
+    {
+        if (exchange == null) port.Write(packet, 0, packet.Length);
+        if (trace != null) trace.Record(true, packet);
+        if (exchange != null) Accept(exchange(packet));
+    }
     public void Dispose()
     {
-        if (port != null) port.Dispose();
+        if (owned) port.Dispose();
     }
-    byte[] Frame(byte op, byte[] data)
+    internal byte[] Frame(byte op, byte[] data)
     {
         do
         {
@@ -174,11 +209,8 @@ internal sealed class Wire : IDisposable
         {
             cancel.ThrowIfCancellationRequested();
             var packet = Frame(op, body);
-            if (exchange == null)
-                port.Write(packet, 0, packet.Length);
-            else
-                buf.AddRange(exchange(packet));
             var clock = Stopwatch.StartNew();
+            Send(packet);
             while (clock.ElapsedMilliseconds < (op == 0x40 || op == 0x4c ? 430 : 680))
             {
                 cancel.ThrowIfCancellationRequested();
@@ -188,7 +220,7 @@ internal sealed class Wire : IDisposable
                     if (exchange != null) break;
                     try
                     {
-                        buf.Add((byte)port.ReadByte());
+                        Accept(ReadPort(port));
                     }
                     catch (TimeoutException)
                     {
@@ -201,22 +233,60 @@ internal sealed class Wire : IDisposable
                 int code = r[28];
                 if (code != 0)
                 {
-                    string[] reasons = { "",
-                                         "参数错误",
-                                         "通道忙或正在试运行",
-                                         "授权已失效",
-                                         "故障记录已更新，请重读",
-                                         "Flash 写入失败",
-                                         "无完整录波或当前固件不支持 OTA",
-                                         "固件型号、向量或校验不符" };
+                    string[] reasons = Codec.Errors;
                     throw new InvalidDataException(code < reasons.Length ? reasons[code] : "设备拒绝请求 " + code);
                 }
                 byte[] reply = new byte[S(r, 18) - 1];
                 Array.Copy(r, 29, reply, 0, reply.Length);
                 return reply;
             }
+            if (trace != null)
+                trace.Note(
+                    string.Format("0x{0:X2} 事务 {1} 未获有效回复   第 {2}/{3} 次", op, seq, retry + 1, attempts));
         }
         throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
+    }
+    public int Echo(byte[] payload, int count, Action<int, string> show)
+    {
+        if (payload.Length < 1 || payload.Length > 128 || count < 1 || count > 100)
+            throw new ArgumentOutOfRangeException();
+        int ok = 0, timeout = 0, diff = 0;
+        double total = 0;
+        for (int i = 1; i <= count; i++)
+        {
+            var watch = Stopwatch.StartNew();
+            string result;
+            try
+            {
+                var response = Call(0x44, payload, 1);
+                double ms = watch.Elapsed.TotalMilliseconds;
+                int j = 0;
+                while (j < Math.Min(response.Length, payload.Length) && response[j] == payload[j])
+                    j++;
+                if (j == response.Length && j == payload.Length)
+                {
+                    ok++;
+                    total += ms;
+                    result = ms.ToString("F1") + " ms";
+                }
+                else
+                {
+                    diff++;
+                    result = "不一致，首个差异偏移 " + j + "，返回 " + response.Length + " B";
+                }
+            }
+            catch (TimeoutException)
+            {
+                timeout++;
+                result = "超时";
+            }
+            string message =
+                string.Format("回环 {0}/{1}    {2}    一致 {3}    超时 {4}    差异 {5}    平均往返 {6}", i, count,
+                              result, ok, timeout, diff, ok == 0 ? "—" : (total / ok).ToString("F1") + " ms");
+            if (trace != null) trace.Note(message);
+            show(100 * i / count, message);
+        }
+        return ok;
     }
     void Release(uint id)
     {

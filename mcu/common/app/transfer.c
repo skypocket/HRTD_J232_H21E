@@ -19,6 +19,13 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
     const bench_record_t *w = src->wave;
     const uint8_t *p        = m->body;
     if (s->id != 0U && now >= s->expiry) *s = (transfer_t){0};
+    if (m->opcode == J232_ECHO) {
+        if (m->length == 0U || m->length > J232_BLOCK) return J232_INVALID;
+        if (s->id != 0U) return J232_BUSY;
+        memcpy(dst, p, m->length);
+        *n = m->length;
+        return J232_OK;
+    }
     if (m->opcode == J232_INFO && m->length == 0U) return update_command(J232_INFO, p, 0U, dst, n);
     if (m->opcode == J232_OFFER && m->length == 0U) {
         if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES) return J232_UNAVAILABLE;

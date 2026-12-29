@@ -121,7 +121,7 @@ internal sealed class Plot : Panel
         }
     }
 }
-internal sealed class Viewer : Form
+internal sealed partial class Viewer : Form
 {
     readonly ComboBox com = new ComboBox { Width = 100 },
                       phase = new ComboBox { Width = 90, DropDownStyle = ComboBoxStyle.DropDownList },
@@ -150,32 +150,29 @@ internal sealed class Viewer : Form
     }
     public Viewer()
     {
-        Text = "J232  /  故障录波与 MCU 维护";
+        Text = "J232  /  串口联调、故障录波与 MCU 维护";
         Font = new Font("Microsoft YaHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1160, 670);
-        MinimumSize = new Size(1020, 570);
+        ClientSize = new Size(1220, 800);
+        MinimumSize = new Size(1080, 700);
         BackColor = Color.FromArgb(239, 244, 248);
         ForeColor = Color.FromArgb(29, 60, 77);
         Padding = new Padding(16);
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
-        foreach (int h in new[] { 48, 54, 48, 0, 14, 39 })
-            root.RowStyles.Add(h > 0 ? new RowStyle(SizeType.Absolute, h) : new RowStyle(SizeType.Percent, 100));
+        var root = Stack(46, 49, 0, 14, 32);
         Controls.Add(root);
-        root.Controls.Add(new Label { Text = "J232    /    故障录波",
+        root.Controls.Add(new Label { Text = "J232    /    星闪联调与故障录波",
                                       Font = new Font(Font.FontFamily, 17, FontStyle.Bold), Dock = DockStyle.Fill });
         var bar =
             new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
         var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         root.Controls.Add(bar);
-        root.Controls.Add(row);
-        root.Controls.Add(plot);
+        root.Controls.Add(tabs);
         root.Controls.Add(progress);
         root.Controls.Add(status);
-        var refresh = Btn("刷新");
-        bar.Controls.AddRange(
-            new Control[] { LabelOf("串口"), com, refresh, LabelOf("波特率"), baud, phase, fetch, cancel, upgrade });
-        row.Controls.AddRange(new Control[] { channel, save, demo, info });
+
+        bar.Controls.AddRange(new Control[] { LabelOf("串口"), com, refresh, LabelOf("波特率"), baud, toggle, phase,
+                                              fetch, cancel, upgrade });
+        row.Controls.AddRange(new Control[] { channel, loadWave, saveWave, save, demo, info });
         fetch.BackColor = Color.FromArgb(4, 105, 136);
         fetch.ForeColor = Color.White;
         refresh.Click += (s, e) => RefreshPorts();
@@ -193,7 +190,7 @@ internal sealed class Viewer : Form
             plot.Zoom = 1;
             plot.Invalidate();
         };
-        cancel.Enabled = save.Enabled = false;
+        SetupTabs(row);
         demo.Click += (s, e) => Display(Wave.Demo(), "模拟数据");
         fetch.Click += async (s, e) => await Run(null);
         cancel.Click += (s, e) =>
@@ -263,62 +260,167 @@ internal sealed class Viewer : Form
         plot.Invalidate();
         info.Text = source + "   /   故障 " + w.Id + "   /   捕获 " + w.Tick + " tick" +
                     (w.AuxCount == 0 ? "   /   无 ADC2 快照" : "");
-        save.Enabled = true;
+        tabs.SelectedTab = waveTab;
+        save.Enabled = saveWave.Enabled = true;
         status.Text = "滚轮缩放，单击选择查看位置，右键复位。橙线表示触发点，纵轴为 12 位 ADC 原码。";
     }
-    async Task Run(byte[] image)
+    async Task Run(byte[] image, byte[] echoData = null, int count = 1)
     {
         int speed;
         string name = com.Text.Trim();
         byte node = (byte)(phase.SelectedIndex + 1);
-        if (name.Length == 0 || !int.TryParse(baud.Text, out speed))
+        if (name.Length == 0 || !int.TryParse(baud.Text, out speed) || speed <= 0)
         {
             status.Text = "请先选择串口和波特率";
             return;
         }
         stop = new CancellationTokenSource();
-        fetch.Enabled = upgrade.Enabled = demo.Enabled = phase.Enabled = com.Enabled = baud.Enabled = false;
-        cancel.Enabled = true;
+        EnableControls();
+        tabs.SelectedTab = debugTab;
         progress.Value = 0;
         status.Text = "正在连接 " + name;
         try
         {
-            Wave result = await Task.Run(() =>
-                                         {
-                                             using (var link = new Wire(name, speed, node, stop.Token))
-                                             {
-                                                 Action<int, string> show = (i, t) =>
-                                                     Invoke((Action)(() =>
-                                                                     {
-                                                                         progress.Value = i;
-                                                                         status.Text = t;
-                                                                         if (image != null && i >= 96)
-                                                                             cancel.Enabled = false;
-                                                                     }));
-                                                 if (image != null)
-                                                 {
-                                                     link.Upgrade(image, show);
-                                                     return null;
-                                                 }
-                                                 return link.Fetch(show);
-                                             }
-                                         });
-            if (result != null) Display(result, phase.Text + "  " + name);
+            if (terminal == null) BeginCapture();
+            log.Note(name + "  " + speed + "  8N1   " + phase.Text + "   " +
+                     (echoData != null ? "星闪回环"
+                      : image == null  ? "读取故障"
+                                       : "MCU 升级"));
+            Action<int, string> show = (i, t) => Invoke((Action)(() =>
+                                                                 {
+                                                                     progress.Value = i;
+                                                                     status.Text = t;
+                                                                     if (image != null && i >= 96)
+                                                                         cancel.Enabled = false;
+                                                                 }));
+            Wave result =
+                await Task.Run(() =>
+                               {
+                                   using (var link = new Wire(name, speed, node, stop.Token, null, log, terminal))
+                                   {
+                                       if (echoData != null)
+                                           link.Echo(echoData, count, show);
+                                       else if (image != null)
+                                           link.Upgrade(image, show);
+                                       else
+                                           return link.Fetch(show);
+                                       return null;
+                                   }
+                               });
+            if (result != null)
+            {
+                Display(result, phase.Text + "  " + name);
+                log.Note("录波读取完成   记录号 " + result.Id);
+                if (capture.Checked)
+                {
+                    var path = Path.Combine(log.Folder, "J232_" + (char)('A' + node - 1) + "_" + result.Id + "_" +
+                                                            DateTime.Now.ToString("HHmmss_fff"));
+                    try
+                    {
+                        Archive.Save(result, path + ".j232");
+                        result.Export(path + ".csv");
+                        status.Text = "已保存录波与 CSV   " + path + ".j232";
+                    }
+                    catch (Exception ex)
+                    {
+                        Report("读取成功，保存失败。" + ex.Message);
+                    }
+                }
+            }
+            else if (image != null)
+                log.Note(status.Text);
         }
         catch (OperationCanceledException)
         {
-            status.Text = "已取消。未释放的授权将在空闲 10 秒后失效。";
+            Report(echoData != null ? "回环已取消" : "已取消。未释放的授权将在空闲 10 秒后失效。");
         }
         catch (Exception ex)
         {
-            status.Text = ex.Message;
+            Report(ex.Message);
         }
         finally
         {
             stop.Dispose();
             stop = null;
-            cancel.Enabled = false;
-            fetch.Enabled = upgrade.Enabled = demo.Enabled = phase.Enabled = com.Enabled = baud.Enabled = true;
+            if (terminal == null) EndCapture();
+            EnableControls();
+        }
+    }
+    static void CheckWave(Wave wave, string dir)
+    {
+        string file = Path.Combine(dir, "test.j232");
+        Archive.Save(wave, file);
+        Wave copy = Archive.Load(file);
+        if (!Same(copy.Header, wave.Header) || !Same(copy.Samples, wave.Samples)) throw new Exception("录波往返不一致");
+        copy.Export(file + ".csv");
+        if (File.ReadAllLines(file + ".csv").Length != 1 + wave.Count + 4 * wave.AuxCount)
+            throw new Exception("CSV 行数");
+        var data = File.ReadAllBytes(file);
+        data[40] ^= 1;
+        File.WriteAllBytes(file, data);
+        try
+        {
+            Archive.Load(file);
+            throw new Exception("未检出录波损坏");
+        }
+        catch (InvalidDataException)
+        {
+        }
+    }
+    static bool Same(byte[] a, byte[] b) { return System.Linq.Enumerable.SequenceEqual(a, b); }
+    static void CheckLog(string root)
+    {
+        foreach (string invalid in new[] { "0x", "X0", "F", "001", "0xGG" })
+        {
+            try
+            {
+                Codec.Input(invalid, true, 0);
+                throw new Exception("未检出无效 HEX");
+            }
+            catch (FormatException)
+            {
+            }
+        }
+        var tx = Codec.Input("=采样", false, 3);
+        if (!Same(tx, Encoding.UTF8.GetBytes("=采样\r\n")) ||
+            !Same(Codec.Input("0x01,FF00", true, 3), new byte[] { 1, 255, 0 }))
+            throw new Exception("输入编码");
+        using (var book = new TraceBook())
+        {
+            var rx = Codec.Input(Pps + " " + Pps + " 01 15", true, 0);
+            rx[23] ^= 1;
+            var raw = new byte[4096];
+            for (int i = 0; i < raw.Length; ++i) raw[i] = 1;
+            book.Record(false, raw);
+            book.Flush();
+            string counts;
+            var fragments = book.Drain(out counts);
+            if (fragments.Length != 2 || fragments[0].Data.Length != 4095) throw new Exception("原始流分段");
+            book.Clear();
+            book.Start(root);
+            book.Record(true, tx);
+            book.Record(false, Codec.Bytes(rx, 0, 3));
+            book.Record(false, Codec.Bytes(rx, 3, rx.Length - 3));
+            book.Flush();
+            string stats;
+            var rows = book.Drain(out stats);
+            if (rows.Length != 4 || rows[1].Bad || !rows[2].Bad || rows[3].Data.Length != 2)
+                throw new Exception("拆帧");
+            string snapshot = book.Export(root);
+            book.Clear();
+            book.Stop();
+            foreach (var path in new[] { snapshot, book.Folder })
+                if (!Same(File.ReadAllBytes(Path.Combine(path, "TX.bin")), tx) ||
+                    !Same(File.ReadAllBytes(Path.Combine(path, "RX.bin")), rx) ||
+                    !File.ReadAllText(Path.Combine(path, "traffic.csv")).Contains("'=采样"))
+                    throw new Exception("日志保存");
+        }
+        using (var wire = new Wire("", 0, 1, CancellationToken.None, p => new byte[0]))
+        {
+            if (wire.Echo(new byte[1], 2,
+                          (i, t) =>
+                          {}) != 0)
+                throw new Exception("回环超时");
         }
     }
     [STAThread]
@@ -346,30 +448,50 @@ internal sealed class Viewer : Form
                                 data[j] = Convert.ToByte(line.Substring(2 * j, 2), 16);
                             return data;
                         };
-                        using (var w = new Wire("", 0, 1, CancellationToken.None, step))
+                        string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "checks");
+                        CheckLog(root);
+                        using (var log = new TraceBook()) using (
+                            var w = new Wire("", 0, 1, CancellationToken.None, step, log))
                         {
+                            log.Start(root);
+                            Action<int, string> progress = (i, t) =>
+                            {};
+                            if (w.Echo(Codec.Input("00 FF 2B2B2B 0D 0A", true, 0), 1, progress) != 1 ||
+                                w.Echo(new byte[128], 1, progress) != 1)
+                                return 4;
                             var wave = w.Fetch((i, s) =>
                                                {});
                             if (wave.Id != 23 || wave.Read(0, 7679) != 3583 || wave.Read(4, 511) != 2047) return 3;
+                            CheckWave(wave, log.Folder);
+                            string mismatch = "";
+                            if (w.Echo(new byte[] { 42 }, 1, (i, t) => mismatch = t) != 0 ||
+                                !mismatch.Contains("首个差异偏移 0")) return 5;
                             if (args.Length == 3)
                                 w.Upgrade(File.ReadAllBytes(args[2]), (i, s) =>
                                                                       {});
+                            log.Flush();
+                            log.Stop();
+                            var csv = File.ReadAllText(Path.Combine(log.Folder, "traffic.csv"));
+                            foreach (string marker in new[] { "ECHO 回环 应答", "CRC 错误", "未获有效回复", "GRANT",
+                                                              "READ 读块", "CLOSE" })
+                                if (!csv.Contains(marker)) throw new Exception("缺少 " + marker);
                         }
                         proc.StandardInput.Close();
                         proc.WaitForExit();
                         return proc.ExitCode;
                     }
                 }
-                if (args[0] == "--preview" && args.Length == 2)
+                if ((args[0] == "--preview" || args[0] == "--console") && args.Length == 2)
                 {
                     Application.EnableVisualStyles();
                     using (var ui = new Viewer())
                     {
-                        ui.Display(Wave.Demo(), "模拟数据");
+                        if (args[0] == "--preview") ui.Display(Wave.Demo(), "模拟数据");
                         ui.ShowInTaskbar = false;
                         ui.StartPosition = FormStartPosition.Manual;
                         ui.Location = new Point(-4000, -4000);
                         ui.Show();
+                        if (args[0] == "--console") ui.Example();
                         ui.PerformLayout();
                         Application.DoEvents();
                         using (var b = new Bitmap(ui.Controls[0].Width, ui.Controls[0].Height))

@@ -10,5 +10,5 @@ try{
     if(Test-Path -LiteralPath $app){$argsList+=(Resolve-Path $app).Path}else{throw 'Build OTA_App with build-ota.ps1 first'}
     $proc=Start-Process -FilePath "$out\J232Viewer.exe" -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru
     if($proc.ExitCode){throw "Viewer integration test failed $($proc.ExitCode)"}
-    Write-Output 'Viewer, SLE, waveform download, OTA and rollback tests passed'
+    Write-Output 'Serial log, codec, SLE echo, waveform download and archive, OTA and rollback tests passed'
 }finally{Pop-Location}

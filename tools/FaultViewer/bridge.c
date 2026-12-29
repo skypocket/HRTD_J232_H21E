@@ -65,12 +65,21 @@ static void branch_tests(void)
     uint8_t p[16]               = {0};
     uint8_t reply[160]          = {0};
     business_message_t m        = {.transaction = 1, .counter = 1, .opcode = J232_READ, .body = p, .length = 12};
+    m.opcode = J232_ECHO;
+    m.length = 0U;
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_INVALID);
+    m.length = J232_BLOCK + 1U;
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_INVALID);
+    m.length = 12U;
+    m.opcode = J232_READ;
     j232_write_le32(p, 7);
     j232_write_le32(p + 4, 23);
     assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_DENIED);
     m.opcode = J232_GRANT;
     j232_write_le32(p + 8, 19456);
     assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 1 && reply[0] == 0);
+    m.opcode = J232_ECHO;
+    assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_READ;
     j232_write_le32(p + 8, 0);
     assert(transfer_handle(&state, &src, 3, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
@@ -125,6 +134,8 @@ static void exchange(void)
     const transfer_source_t src = {&s_wave, s_aux, 1000000U};
     uint8_t result[160]         = {0};
     const uint16_t n            = transfer_handle(&s_state, &src, j232_read_le16(p), s_now, &msg, result);
+    /* 单字节用例模拟设备回错数据但 CRC 正确，主机必须独立核对返回正文。 */
+    if (msg.opcode == J232_ECHO && msg.length == 1U && n == 2U) result[1] ^= 1U;
     if (msg.opcode == J232_RESET && result[0] == 0U) {
         assert(update_reset_pending());
         boot_tests();
