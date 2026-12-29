@@ -6,7 +6,7 @@ using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
 
 namespace J232
 {
@@ -37,7 +37,7 @@ internal sealed class Plot : Panel
             var m = new Measurement(Data, Channel, Math.Min(markA, markB), Math.Max(markA, markB));
             Measured(string.Format(
                 "A  {0}    B  {1}    Δt  {2:F3} μs    Δ值  {3}    峰峰值  {4}    有效值  {5:F2}（含直流，ADC 原码）",
-                markA, markB, 1000000.0 * (markB - markA) / (Channel == 0 ? Data.Rate : Data.AuxRate),
+                markA, markB, 1000000.0 * (markB - markA) / Data.Hz(Channel),
                 Data.Read(Channel, markB) - Data.Read(Channel, markA), m.High - m.Low, m.Rms));
         }
     }
@@ -92,7 +92,8 @@ internal sealed class Plot : Panel
         }
         bool main = Channel == 0;
         int n = main ? Data.Count : Data.AuxCount, pre = main ? Data.Pre : Data.AuxPre;
-        double hz = main ? Data.Rate : Data.AuxRate;
+        double hz = Data.Hz(Channel);
+        double trigger=pre-Data.PhaseMs(Channel)*hz/1000;
         viewCount = 0;
         if (n < 2)
         {
@@ -128,13 +129,13 @@ internal sealed class Plot : Panel
             {
                 int x = x0 + w * i / 8;
                 g.DrawLine(grid, x, y0, x, y0 + h);
-                g.DrawString(((first - pre + (shown - 1) * i / 8.0) * 1000 / hz).ToString("0.###"), Font,
+                g.DrawString(Data.RelativeMs(Channel,first+(shown-1)*i/8.0).ToString("0.###"), Font,
                              Brushes.SlateGray, x - 18, y0 + h + 7);
             }
             g.DrawString("ms", Font, Brushes.SlateGray, 14, y0 + h + 7);
-            if (pre >= first && pre < first + shown)
+            if (trigger >= first && trigger < first + shown)
             {
-                float x = x0 + (float)((pre - first) * step);
+                float x = x0 + (float)((trigger - first) * step);
                 g.DrawLine(marker, x, y0, x, y0 + h);
                 g.DrawString("触发", Font, Brushes.OrangeRed, x + 4, y0 - 23);
             }
@@ -155,7 +156,7 @@ internal sealed class Plot : Panel
                 g.DrawLine(Pens.SlateGray, cursor, y0, cursor, y0 + h);
                 g.FillEllipse(Brushes.Teal, pts[idx].X - 4, pts[idx].Y - 4, 8, 8);
                 var txt =
-                    string.Format("{0:F5} ms   {1}", (first + idx - pre) * 1000 / hz, Data.Read(Channel, first + idx));
+                    string.Format("{0:F5} ms   {1}", Data.RelativeMs(Channel,first+idx), Data.Read(Channel, first + idx));
                 g.DrawString(txt, Font, Brushes.Teal, Width - 230, 16);
             }
         }

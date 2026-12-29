@@ -615,7 +615,9 @@ static void monitor_snapshot(uint8_t *out)
  * @param[in] now 当前微秒。 @return 回复入队成功。 */
 static bool transfer_reply(const business_message_t *m, uint16_t session, uint32_t seq, uint64_t now)
 {
-    const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ, .monitor = monitor_snapshot};
+    const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ, .monitor = monitor_snapshot,
+        .slow_phase = sampling_slow_phase(s_bench_record.event_tick),
+        .pending = now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U};
     uint8_t body[160]                   = {0};
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
@@ -636,7 +638,7 @@ static void request_upload(uint64_t now)
     static uint64_t s_retry_at  = 0U;
     if (s_transfer.id || s_bench_record.state != BENCH_RECORD_COMPLETE || now < s_retry_at ||
         s_bench_record.event_tick == s_announced || !hd21e_f407_link_up() ||
-        now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 40000U || !hold_window(now)) return;
+        now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U || !hold_window(now)) return;
     const uint32_t seq         = acq_business_next_uplink(&s_business);
     const business_message_t m = {.opcode = J232_OFFER, .transaction = seq, .counter = seq};
     s_retry_at                 = now + 200000U;

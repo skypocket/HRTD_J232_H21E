@@ -17,6 +17,11 @@ internal sealed partial class Viewer
         copy.Export(file + ".csv");
         if (File.ReadAllLines(file + ".csv").Length != 1 + wave.Count + 4 * wave.AuxCount)
             throw new Exception("CSV 行数");
+        if(copy.Hz(2)!=12800||copy.Hz(3)!=1600||copy.Hz(4)!=1600||copy.PhaseTicks!=4375||
+            copy.RelativeMs(4,128)!=0.2734375||copy.RelativeMs(2,128)!=0.0390625)throw new Exception("分速时间轴");
+        var old=new Wave(Codec.Bytes(wave.Header,0,36));
+        Archive.Save(old,file+".legacy");
+        if(Archive.Load(file+".legacy").Hz(4)!=12800)throw new Exception("旧录波采样率");
         var data = File.ReadAllBytes(file);
         data[40] ^= 1;
         File.WriteAllBytes(file, data);

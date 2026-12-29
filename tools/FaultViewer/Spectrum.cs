@@ -20,7 +20,7 @@ internal sealed class Spectrum
         int n = 8;
         while (n < count)
             n *= 2;
-        double rate = channel == 0 ? wave.Rate : wave.AuxRate;
+        double rate = wave.Hz(channel);
         Step = rate / n;
         Resolution = rate / count;
         double[] real = new double[n], imag = new double[n];

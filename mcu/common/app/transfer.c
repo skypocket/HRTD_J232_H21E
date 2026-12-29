@@ -35,6 +35,7 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
         return J232_OK;
     }
     if (m->opcode == J232_INFO && m->length == 0U) return update_command(J232_INFO, p, 0U, dst, n);
+    if ((m->opcode == J232_OFFER || m->opcode == J232_GRANT) && src->pending) return J232_BUSY;
     if (m->opcode == J232_OFFER && m->length == 0U) {
         if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES) return J232_UNAVAILABLE;
         j232_write_le32(dst, w->consumed_fault);
@@ -47,6 +48,11 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
         j232_write_le32(dst + 28, (uint32_t)w->event_tick);
         j232_write_le32(dst + 32, (uint32_t)(w->event_tick >> 32U));
         *n = 36U;
+        if (src->aux && src->slow_phase) {
+            j232_write_le32(dst + 36U, ACQ_AUX_RATE_HZ / 8U);
+            j232_write_le32(dst + 40U, src->slow_phase - 1U);
+            *n = 44U;
+        }
         return J232_OK;
     }
     if (m->length < 4U) return J232_INVALID;

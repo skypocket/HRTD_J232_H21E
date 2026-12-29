@@ -1,7 +1,7 @@
 /** @file sampling.c @brief HC32 定时采样、PPS/故障锁存和录波环。 */
 #include "main.h"
 #include "sampling.h"
-#include "aux_window.h"
+#include "slow_wave.h"
 #include "device/os.h"
 #include "hc32_ll.h"
 
@@ -120,6 +120,10 @@ static uint64_t s_aux_tick;
 static uint64_t s_aux_start;
 static uint32_t s_aux_seen;
 static bool s_aux_valid;
+static bool s_fast_saved;
+static uint16_t s_slow_phase;
+static slow_wave_t s_slow;
+static uint64_t s_aux_polled;
 
 /** @brief DMA2 每次扫描搬运 DR0 至 DR3，源地址每四个半字回卷，目标按整环回卷。 @return DMA 已经就绪时为真。 */
 static bool arm_aux(void)
@@ -139,24 +143,55 @@ static bool arm_aux(void)
  * @param[in] now 当前计数，单位为 16 MHz tick。 */
 static void capture_aux(uint64_t now)
 {
+    if (now <= s_aux_start) return;
+    const uint64_t elapsed = now - s_aux_start;
+    const uint64_t expected = elapsed / AUX_TICKS;
+    const uint32_t cursor = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
+    const uint32_t lag = (uint32_t)(expected + 1U - cursor) & (AUX_RING - 1U);
+    if (expected != s_aux_polled && expected > 1U && cursor <= AUX_RING && lag <= 2U) {
+        s_aux_polled = expected;
+        slow_push(&s_slow, s_aux, expected - 1U);
+    }
     if (s_aux_seen == s_state.fault_count) return;
     sampling_state_t state = {0};
     sampling_get_state(&state);
-    const uint32_t cursor     = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
-    uint64_t index            = 0U;
-    const aux_result_t result = aux_window(s_aux_start, state.fault_tick, now, cursor, &index);
-    if (result == AUX_WAIT) return;
-    s_aux_seen = state.fault_count;
-    if (result != AUX_READY) return;
-    s_aux_valid = false;
-    for (uint32_t i = 0U; i < AUX_FRAMES; ++i) {
-        const uint32_t row = ((uint32_t)index + i) & (AUX_RING - 1U);
-        for (uint32_t ch = 0U; ch < AUX_CHANNELS; ++ch) s_aux_saved[i * AUX_CHANNELS + ch] = s_aux[row][ch];
+    if (s_aux_tick != state.fault_tick) {
+        s_aux_tick = state.fault_tick;
+        s_fast_saved = false;
+        s_aux_valid = false;
+        s_slow_phase = 0U;
     }
-    if (sampling_now_us() * TICKS_PER_US >= s_aux_start + (index + AUX_RING) * AUX_TICKS ||
-        DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) return;
-    s_aux_tick  = state.fault_tick;
+    if (state.fault_tick <= s_aux_start || now < state.fault_tick) return;
+    if (!s_fast_saved) {
+        uint64_t index = 0U;
+        const aux_result_t result = aux_window(s_aux_start, state.fault_tick, now, cursor, &index);
+        if (result == AUX_WAIT) return;
+        if (result == AUX_GAP) {
+            s_aux_seen = state.fault_count;
+            return;
+        }
+        for (uint32_t i = 0U; i < AUX_FRAMES; ++i) {
+            const uint32_t row = ((uint32_t)index + i) & (AUX_RING - 1U);
+            for (uint32_t ch = 0U; ch < AUX_CHANNELS; ++ch) s_aux_saved[i * AUX_CHANNELS + ch] = s_aux[row][ch];
+        }
+        if (sampling_now_us() * TICKS_PER_US >= s_aux_start + (index + AUX_RING) * AUX_TICKS ||
+            DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) {
+            s_aux_seen = state.fault_count;
+            return;
+        }
+        s_fast_saved = true;
+    }
+    const uint64_t offset = state.fault_tick - s_aux_start;
+    const aux_result_t slow = slow_copy(&s_slow, offset, s_aux_saved);
+    if (slow == AUX_WAIT && now - state.fault_tick < 248000U * TICKS_PER_US) return;
+    if (slow == AUX_READY) s_slow_phase = (uint16_t)(SLOW_TICKS - (offset - 1U) % SLOW_TICKS);
     s_aux_valid = true;
+    s_aux_seen = state.fault_count;
+}
+
+uint16_t sampling_slow_phase(uint64_t tick)
+{
+    return sampling_aux_record(tick) ? s_slow_phase : 0U;
 }
 
 /** @brief 读取主环最新发布点和 DMA2 最近完成的整帧，不改变录波状态。
@@ -319,6 +354,10 @@ static bool arm_acquisition(uint64_t start)
     bool safe    = start > now + ARM_GUARD && start - now < 65536U;
     if (safe) {
         s_aux_start = start;
+        s_aux_polled = 0U;
+        s_slow.first = 0U;
+        s_slow.next = 0U;
+        s_aux_seen = s_state.fault_count;
         TMR6_SetCountValue(CM_TMR6_3, 0U);
         TMR6_HWStartCmd(CM_TMR6_3, ENABLE);
         ADC_TriggerCmd(CM_ADC2, ADC_SEQ_A, ENABLE);

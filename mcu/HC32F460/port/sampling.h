@@ -66,6 +66,8 @@ bool sampling_preview(uint16_t values[5]);
 
 /** @brief 主循环取最近故障的 ADC2 交织快照。 @param[in] tick 对应故障捕获时刻。 @return 未完成或已失效时为空，借用至下轮采样服务。 */
 const uint16_t *sampling_aux_record(uint64_t tick);
+/** @brief 查询对应快照的慢通道相位。 @param[in] tick 故障 tick。 @return 慢通道首个后窗点延迟加一，零表示四路均为原速。 */
+uint16_t sampling_slow_phase(uint64_t tick);
 
 /**
  * @brief 按 PPS 或本地计时启动采样，并发布 DMA 中已就绪的 256 点块。

@@ -74,7 +74,7 @@ static bool up(void *ctx, const uint8_t *data, size_t n)
 /** @brief 覆盖禁止越权、失效记录、任务过期和无效镜像。 */
 static void branch_tests(void)
 {
-    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor};
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor, 4376U, false};
     transfer_t state            = {0};
     uint8_t p[16]               = {0};
     uint8_t reply[160]          = {0};
@@ -148,7 +148,7 @@ static void exchange(void)
     business_message_t msg = {0};
     const uint8_t *p       = s_down.payload;
     assert(business_message_parse(p + 8U, j232_read_le16(p + 6), &msg));
-    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor};
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor, 4376U, false};
     uint8_t result[160]         = {0};
     const uint16_t n            = transfer_handle(&s_state, &src, j232_read_le16(p), s_now, &msg, result);
     /* 单字节用例模拟设备回错数据但 CRC 正确，主机必须独立核对返回正文。 */

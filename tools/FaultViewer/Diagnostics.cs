@@ -126,10 +126,11 @@ internal static class Codec
                 a[k], a[k + 1], a[k + 2], Wire.U(a, k + 8), Wire.U(a, k + 16), Wire.U(a, k + 20), Wire.U(a, k + 24),
                 Wire.U(a, k + 28));
         if (op == 0x44) s.AppendFormat("\r\n载荷 {0} B   {1}   {2}", n, Hex(Bytes(a, k, n)), Text(Bytes(a, k, n)));
-        if (op == 0x40 && resp && n == 36)
+        if (op == 0x40 && resp && (n == 36 || n == 44))
             s.AppendFormat("   记录={0}   ADC1={1} Hz × {2}   ADC2={3} Hz × {4}   tick={5}", Wire.U(a, k),
                            Wire.U(a, k + 4), Wire.U(a, k + 8), Wire.U(a, k + 16), Wire.U(a, k + 20),
                            BitConverter.ToUInt64(a, k + 28));
+        if(op==0x40&&resp&&n==44)s.AppendFormat("   电场与工频={0} Hz   首点延迟={1} tick",Wire.U(a,k+36),Wire.U(a,k+40));
         if ((op == 0x41 || op == 0x42) && n >= 12)
             s.AppendFormat("   任务={0}   记录={1}   {2}={3}   数据={4} B", Wire.U(a, k), Wire.U(a, k + 4),
                            op == 0x41 ? "总长" : "偏移", Wire.U(a, k + 8), n - 12);
@@ -391,10 +392,11 @@ internal static class Archive
 {
     internal static void Save(Wave wave, string path)
     {
-        byte[] data = new byte[40 + wave.Samples.Length];
-        Encoding.ASCII.GetBytes("J23W").CopyTo(data, 0);
+        int offset=4+wave.Header.Length;
+        byte[] data = new byte[offset + wave.Samples.Length];
+        Encoding.ASCII.GetBytes(offset==40?"J23W":"J23D").CopyTo(data, 0);
         wave.Header.CopyTo(data, 4);
-        wave.Samples.CopyTo(data, 40);
+        wave.Samples.CopyTo(data, offset);
         using (var f = new BinaryWriter(File.Create(path)))
         {
             f.Write(data);
@@ -403,14 +405,16 @@ internal static class Archive
     }
     internal static Wave Load(string path)
     {
-        if (new FileInfo(path).Length > 655404) throw new InvalidDataException("录波文件过大");
+        if (new FileInfo(path).Length > 655412) throw new InvalidDataException("录波文件过大");
         byte[] a = File.ReadAllBytes(path);
-        if (a.Length < 44 || Encoding.ASCII.GetString(a, 0, 4) != "J23W" ||
+        string tag=a.Length>=4?Encoding.ASCII.GetString(a,0,4):"";
+        int offset=tag=="J23W"?40:48;
+        if (a.Length < offset+4 || (tag!="J23W"&&tag!="J23D") ||
             Wire.U(a, a.Length - 4) != Wire.Crc(a, a.Length - 4, 0x82f63b78))
             throw new InvalidDataException("录波文件格式或 CRC32C 校验错误");
-        var wave = new Wave(Codec.Bytes(a, 4, 36));
-        if (wave.Samples.Length + 44 != a.Length) throw new InvalidDataException("录波长度不符");
-        Array.Copy(a, 40, wave.Samples, 0, wave.Samples.Length);
+        var wave = new Wave(Codec.Bytes(a, 4, offset-4));
+        if (wave.Samples.Length + offset+4 != a.Length) throw new InvalidDataException("录波长度不符");
+        Array.Copy(a, offset, wave.Samples, 0, wave.Samples.Length);
         return wave;
     }
 }
