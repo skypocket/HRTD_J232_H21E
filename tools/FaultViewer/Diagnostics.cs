@@ -247,7 +247,7 @@ internal sealed class TraceBook : IDisposable
             throw;
         }
     }
-    static string Cell(string s)
+    internal static string Cell(string s)
     {
         s = s.Replace("\r\n", " | ").Replace("\"", "\"\"");
         if (s.TrimStart().Length != 0 && "=+-@".IndexOf(s.TrimStart()[0]) >= 0) s = "'" + s;

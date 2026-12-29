@@ -133,6 +133,7 @@ internal sealed partial class Viewer
                 int speed;
                 if (com.Text.Trim() == "" || !int.TryParse(baud.Text, out speed) || speed <= 0)
                     throw new ArgumentException("请选择串口和有效波特率");
+                if (MeterBusy(com.Text)) throw new InvalidOperationException("该串口正在采集功耗");
                 terminal = Wire.OpenPort(com.Text.Trim(), speed);
                 BeginCapture();
                 Report("已打开 " + terminal.PortName + "   " + speed + "  8N1");
@@ -293,6 +294,7 @@ internal sealed partial class Viewer
         save.Enabled = saveWave.Enabled = free && plot.Data != null;
         fft.Enabled = plot.Data != null;
         cancel.Enabled = !free;
+        EnablePower();
     }
     void BeginCapture()
     {

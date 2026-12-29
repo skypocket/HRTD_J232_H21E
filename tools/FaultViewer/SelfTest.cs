@@ -8,6 +8,52 @@ namespace J232
 {
 internal sealed partial class Viewer
 {
+    static void CheckPower(string root)
+    {
+        Meter.SelfTest();
+        string reply = "+STATUS:\r\nHRTD-J232 Client\r\nfw=v0.5.0 test\r\nmode=CMD\r\n";
+        if (Wire.ParseClientVersion(reply) != null || Wire.ParseClientVersion(reply + "OK\r\n") != "v0.5.0 test")
+            throw new Exception("Client 版本应答");
+        string dir = PowerReport.Folder(root);
+        string raw = Path.Combine(dir, "samples.csv");
+        string stamp = "2026-12-23 16:14:37.728 +08:00";
+        Func<int, int, string, string> row = (n, t, values) =>
+            n + "," + stamp + "," + stamp + "," + stamp + "," + t + ",15," + values + ",9600,1,100\r\n";
+        string input = Meter.CsvHeader + "\r\n" + row(1, 20, "2,0.001,ok") + row(2, 120, "4,0.003,ok") +
+                       row(3, 220, ",,crc_error") + row(4, 320, "3,0.004,ok") + row(5, 620, "5,0.002,ok") +
+                       row(6, 2000, "3,0.006,ok");
+        File.WriteAllText(raw, input);
+        var d = PowerData.Load(raw, 0);
+        if (d.Good != 5 || d.Gaps != 2 || d.Covered != 400 || d.Points.Count != 5 || !d.Points[2].Break ||
+            Math.Abs(d.Mean - 2.75) > 0.00001 || Math.Abs(d.MeanPower - 10) > 0.00001 ||
+            Math.Abs(d.Mah * 3600000 - 1100) > 0.001 || Math.Abs(d.Mwh * 3600000 - 4000) > 0.001)
+            throw new Exception("时间加权、逐帧功率或断点积分");
+        var report = new PowerReport { Notes = "=1+2<script>", Mcu = "test A", Server = "test B", Client = "test C" };
+        string copy = report.CopyTo(raw, dir, 0);
+        string html = File.ReadAllText(Path.Combine(copy, "report.html"));
+        if (!html.Contains("test C") || !html.Contains("&lt;script&gt;") || !html.Contains("data:image/png") ||
+            !File.ReadAllText(Path.Combine(copy, "summary.csv")).Contains("'=1+2") || File.ReadAllText(raw) != input)
+            throw new Exception("报表与原始 CSV");
+        File.WriteAllText(raw, Meter.CsvHeader + "\r\n" + row(1, 10, "0,0.003,ok") + row(2, 110, "0,0.003,ok"));
+        d = PowerData.Load(raw, 0);
+        if (d.HasVoltage || d.Zeros != 2) throw new Exception("未接入电压");
+        d.Supply = 3.3;
+        if (Math.Abs(d.MeanPower - 9.9) > 0.00001) throw new Exception("固定电压估算");
+        for (int i = 1; i <= 10000; ++i)
+            d.Add(new Meter.Sample { ElapsedMs = 110 + i * 10, Current = i == 6000 ? 1 : 0 });
+        if (d.Points.Count > 2048 || !d.ChartSnapshot().Points.Exists(b => b.High == 1000))
+            throw new Exception("长时曲线峰值");
+        foreach (string bad in new[] { row(1, 10, "0,NaN,ok"), row(1, 10, "0,1,ok") + row(2, 8, "0,1,ok") })
+        {
+            File.WriteAllText(raw, Meter.CsvHeader + "\r\n" + bad);
+            try
+            {
+                PowerData.Load(raw, 0);
+                throw new Exception("未拒绝异常读数");
+            }
+            catch (InvalidDataException) { }
+        }
+    }
     static void CheckWave(Wave wave, string dir)
     {
         string file = Path.Combine(dir, "test.j232");
@@ -152,6 +198,7 @@ internal sealed partial class Viewer
             };
             string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "checks");
             CheckLog(root);
+            CheckPower(root);
             using (var log = new TraceBook()) using (var w = new Wire("", 0, 1, CancellationToken.None, step, log))
             {
                 log.Start(root);

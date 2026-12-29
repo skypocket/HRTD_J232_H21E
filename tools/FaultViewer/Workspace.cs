@@ -155,12 +155,12 @@ internal sealed partial class Viewer
     }
     void SetupWorkspace()
     {
-        Text = "J232   ·   星闪联调工作台    v0.5.0";
+        Text = "J232   ·   星闪联调工作台    v0.5.1";
         BackColor = Color.FromArgb(240, 245, 248);
         ForeColor = Ink;
         var shell = Split(164);
         Controls.Add(shell);
-        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 52, 0, 46);
+        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 52, 52, 0, 46);
         rail.Margin = Padding.Empty;
         rail.BackColor = Navy;
         var brand = Line();
@@ -173,8 +173,8 @@ internal sealed partial class Viewer
         subtitle.ForeColor = Color.FromArgb(118, 205, 199);
         rail.Controls.Add(subtitle);
         var host = new Panel { Dock = DockStyle.Fill, Margin = new Padding(2, 5, 2, 0) };
-        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录", "参数设置" };
-        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab, settingsTab };
+        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录", "参数设置", "功耗测试" };
+        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab, settingsTab, powerTab };
         for (int i = 0; i < pages.Length; i++)
         {
             int icon = i;
@@ -230,6 +230,9 @@ internal sealed partial class Viewer
                             g.DrawEllipse(p, x - 2, 1 + j * 6, 4, 4);
                         }
                     }
+                    if (icon == 6)
+                        g.DrawLines(p, new[] { new Point(11, 0), new Point(2, 11), new Point(9, 11),
+                                               new Point(7, 19), new Point(17, 7), new Point(10, 7), new Point(11, 0) });
                     if (icon == 4)
                     {
                         g.DrawEllipse(p, 0, 0, 18, 18);
@@ -244,7 +247,7 @@ internal sealed partial class Viewer
         }
         rail.Controls.Add(new Panel());
         var foot = Line();
-        foot.Text = "    v0.5.0   /   台架版";
+        foot.Text = "    v0.5.1   /   台架版";
         foot.ForeColor = Color.LightSteelBlue;
         rail.Controls.Add(foot);
         var main = Stack(58, 54, 0, 9, 31);
@@ -269,6 +272,7 @@ internal sealed partial class Viewer
         SetupStress();
         SetupHistory();
         SetupSettings();
+        SetupPower();
         Navigate(liveTab);
     }
     void SetupLive()
@@ -440,6 +444,11 @@ internal sealed partial class Viewer
     }
     void PreviewPage(string arg)
     {
+        if (arg == "--power" || arg == "--powersmall")
+        {
+            PreviewPower();
+            return;
+        }
         if (arg == "--preview" || arg == "--fft" || arg == "--compact")
         {
             Display(Wave.Demo(), "模拟数据");

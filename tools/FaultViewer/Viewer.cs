@@ -6,7 +6,7 @@ using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
 
 namespace J232
 {
@@ -310,6 +310,12 @@ internal sealed partial class Viewer : Form
             status.Text = "请先选择串口和波特率";
             return;
         }
+        if (MeterBusy(name) || (image != null && powerStop != null))
+        {
+            status.Text = "功耗采集进行中，请使用独立的星闪串口，升级前先停止采集。";
+            return;
+        }
+        if (image != null) ClearVersions();
         stop = new CancellationTokenSource();
         EnableControls();
         if (job == null) Navigate(debugTab);
@@ -409,16 +415,21 @@ internal sealed partial class Viewer : Form
                 {
                     return TestDevice(args);
                 }
+                if (args.Length == 3 && args[0] == "--power-report")
+                {
+                    PowerReport.Replay(args[1], args[2]);
+                    return 0;
+                }
                 if (args.Length == 2 &&
                     Array.IndexOf(new[] { "--preview", "--live", "--fft", "--console", "--history", "--stress",
-                                          "--small", "--compact", "--settings", "--paramsmall" },
+                                          "--small", "--compact", "--settings", "--paramsmall", "--power", "--powersmall" },
                                   args[0]) >= 0)
                 {
                     Application.EnableVisualStyles();
                     using (var ui = new Viewer())
                     {
                         ui.previewing = true;
-                        if (args[0] == "--paramsmall" || args[0] == "--small" || args[0] == "--compact")
+                        if (args[0] == "--powersmall" || args[0] == "--paramsmall" || args[0] == "--small" || args[0] == "--compact")
                             ui.Size = ui.MinimumSize;
                         ui.ShowInTaskbar = false;
                         ui.StartPosition = FormStartPosition.Manual;

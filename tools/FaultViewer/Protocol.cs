@@ -314,6 +314,42 @@ internal sealed class Wire : IDisposable
         }
         throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
     }
+    internal static string ParseClientVersion(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(
+            text, @"\+STATUS:\r\nHRTD-J232 Client\r\nfw=([ -~]{1,96})\r\n(?:[^\r\n]*\r\n)*?OK\r\n");
+        return match.Success ? match.Groups[1].Value.Trim() : null;
+    }
+    internal string ClientVersion()
+    {
+        try
+        {
+            Send(Encoding.ASCII.GetBytes("+++"));
+            Thread.Sleep(80);
+            Send(Encoding.ASCII.GetBytes("AT+STATUS?\r"));
+            var clock = Stopwatch.StartNew();
+            var reply = new StringBuilder();
+            while (clock.ElapsedMilliseconds < 1400 && reply.Length < 16384)
+            {
+                cancel.ThrowIfCancellationRequested();
+                try
+                {
+                    byte[] bytes = ReadPort(port);
+                    if (trace != null) trace.Record(false, bytes);
+                    reply.Append(Encoding.ASCII.GetString(bytes));
+                    string version = ParseClientVersion(reply.ToString());
+                    if (version != null) return version;
+                }
+                catch (TimeoutException) { }
+            }
+            return null;
+        }
+        finally
+        {
+            Send(Encoding.ASCII.GetBytes("data\r"));
+            Thread.Sleep(180);
+        }
+    }
     internal Snapshot Monitor(int attempts) { return new Snapshot(Call(0x45, new byte[0], attempts), node); }
     public int Echo(byte[] payload, int count, Action<int, string> show)
     {

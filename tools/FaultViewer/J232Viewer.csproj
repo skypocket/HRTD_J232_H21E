@@ -10,6 +10,7 @@
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <OutputPath>..\..\build\FaultViewer\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>..\..\build\FaultViewer\obj\$(Configuration)\</IntermediateOutputPath>
+    <DefineConstants>J232_VIEWER</DefineConstants>
     <CodePage>65001</CodePage>
     <DebugSymbols Condition=" '$(Configuration)' == 'Debug' ">true</DebugSymbols>
     <Optimize Condition=" '$(Configuration)' == 'Release' ">true</Optimize>
@@ -24,6 +25,10 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\PM9817Monitor\PowerMeter.cs"><Link>MeterProtocol.cs</Link></Compile>
+    <Compile Include="PowerData.cs" />
+    <Compile Include="PowerReport.cs" />
+    <Compile Include="PowerPanel.cs" />
     <Compile Include="Viewer.cs" />
     <Compile Include="ConsolePanel.cs" />
     <Compile Include="Protocol.cs" />

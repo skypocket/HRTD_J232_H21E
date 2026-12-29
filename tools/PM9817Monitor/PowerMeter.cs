@@ -9,14 +9,16 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+#if !J232_VIEWER
 using System.Windows.Forms.DataVisualization.Charting;
+#endif
 
 internal static class Meter
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private const ushort VoltageRegister = 0x0100;
     private const ushort UpdateRegister = 0x004C;
-    private const string CsvHeader = "sequence,poll_started_local,request_local,response_local,elapsed_ms,round_trip_ms,voltage_v,current_a,status,baud,slave,refresh_ms";
+    internal const string CsvHeader = "sequence,poll_started_local,request_local,response_local,elapsed_ms,round_trip_ms,voltage_v,current_a,status,baud,slave,refresh_ms";
 
     internal sealed class Settings
     {
@@ -193,7 +195,7 @@ internal static class Meter
     }
 
     // 固定向量覆盖文档示例、连续寄存器请求和高字在前的浮点解码。
-    private static void SelfTest()
+    internal static void SelfTest()
     {
         if (BitConverter.ToString(Request(1, 0x1000, 2)) != "01-03-10-00-00-02-C0-CB" ||
             BitConverter.ToString(Request(1, VoltageRegister, 4)) != "01-03-01-00-00-04-45-F5" ||
@@ -202,6 +204,9 @@ internal static class Meter
             throw new InvalidOperationException("Modbus self-test failed.");
     }
 
+#if J232_VIEWER
+}
+#else
     [STAThread]
     private static int Main(string[] args)
     {
@@ -369,3 +374,4 @@ internal sealed class MonitorForm : Form
         }
     }
 }
+#endif
