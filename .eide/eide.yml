@@ -1,0 +1,360 @@
+version: "4.1"
+name: ACQ_HC32F460
+type: ARM
+deviceName: null
+packDir: null
+srcDirs: []
+virtualFolder:
+  name: <virtual_root>
+  files: []
+  folders:
+    - name: HC32 Board
+      files:
+        - path: mcu/HC32F460/hc32f460keta_template/example/MDK/startup_hc32f460keta.s
+        - path: mcu/HC32F460/hc32f460keta_template/common/system_hc32f460keta.c
+        - path: mcu/HC32F460/port/board.c
+        - path: mcu/HC32F460/port/entry.c
+        - path: mcu/HC32F460/port/sampling.c
+        - path: mcu/HC32F460/port/uart_dma.c
+      folders: []
+    - name: XHSC LL
+      files:
+        - path: mcu/HC32F460/ddl/src/hc32_ll.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_adc.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_aos.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_clk.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_dma.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_efm.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_fcg.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_gpio.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_interrupts.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_pwc.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_sram.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_tmr6.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_usart.c
+        - path: mcu/HC32F460/ddl/src/hc32_ll_utility.c
+      folders: []
+    - name: Acquisition
+      files:
+        - path: mcu/common/app/acq_app.c
+        - path: mcu/common/app/bench_record.c
+        - path: mcu/common/app/acq_business.c
+        - path: mcu/common/app/status_led.c
+        - path: mcu/common/bsp/os/os_f407.c
+        - path: mcu/common/bsp/hd21e_f407.c
+        - path: mcu/common/bsp/drivers/hd21e.c
+        - path: mcu/common/protocol/slot.c
+        - path: mcu/common/protocol/business_frame.c
+        - path: mcu/common/protocol/priv_ledger.c
+        - path: mcu/common/protocol/wired_pps.c
+        - path: mcu/common/middleware/message_queue.c
+        - path: mcu/common/middleware/pool.c
+        - path: mcu/common/middleware/radio_io.c
+        - path: mcu/common/middleware/flash_map.c
+        - path: mcu/common/middleware/store.c
+        - path: mcu/common/middleware/params.c
+        - path: mcu/common/device/status.c
+        - path: mcu/common/device/radio.c
+        - path: mcu/common/debug/debug_shell.c
+        - path: common/protocol/h21e_wire.c
+      folders: []
+dependenceList: []
+outDir: build/eide
+miscInfo:
+  uid: 7f1cdd99acde25aa83ef0e414811bac9
+targets:
+  ACQ_F460_Debug:
+    cppPreprocessAttrs:
+      defineList:
+        - HC32F460
+        - USE_DDL_DRIVER
+        - ACQ_LOW_POWER=0
+        - ACQ_SYSCLK_MHZ=32
+        - ACQ_ADC_RATE_HZ=1000000
+      incList:
+        - mcu/HC32F460/port
+        - mcu/HC32F460/ddl/inc
+        - mcu/HC32F460/hc32f460keta_template/common
+        - mcu/HC32F460/hc32f460keta_template/example/GCC/CMSIS/Core/Include
+        - mcu/common
+        - mcu/common/app
+        - mcu/common/bsp
+        - mcu/common/bsp/drivers
+        - mcu/common/device
+        - mcu/common/middleware
+        - mcu/common/protocol
+        - mcu/common/debug
+        - common/protocol
+        - .cmsis/include
+        - mcu/HC32F460/MDK-ARM/RTE/_ACQ_F460_Debug
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC6
+    toolchainConfigMap:
+      AC6:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: none
+        options:
+          version: 3
+          afterBuildTasks: []
+          asm-compiler:
+            $use: asm-auto
+            defines: []
+            misc-controls: ""
+          beforeBuildTasks: []
+          c/cpp-compiler:
+            CXX_FLAGS: -std=c11 -Wall -Wextra
+            C_FLAGS: -std=c11 -Wall -Wextra
+            language-c: c90
+            language-cpp: c++98
+            link-time-optimization: false
+            one-elf-section-per-function: true
+            optimization: level-0
+            short-enums#wchar: true
+            warnings: no-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .bin
+            misc-controls: --keep=*Handler
+            output-format: elf
+            ro-base: "0x0"
+            rw-base: "0x1FFF8000"
+            xo-base: ""
+        scatterFilePath: mcu/HC32F460/MDK-ARM/acq_f460.sct
+        storageLayout:
+          RAM:
+            - id: 1
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 3
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 1
+              isChecked: true
+              mem:
+                size: "0x2f000"
+                startAddr: "0x1fff8000"
+              noInit: false
+              tag: IRAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x1000"
+                startAddr: "0x200f0000"
+              noInit: false
+              tag: IRAM
+          ROM:
+            - id: 1
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 3
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 1
+              isChecked: true
+              isStartup: true
+              mem:
+                size: "0x80000"
+                startAddr: "0x0"
+              tag: IROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x3c0"
+                startAddr: "0x3000c00"
+              tag: IROM
+        useCustomScatterFile: true
+    uploadConfigMap:
+      JLink:
+        baseAddr: ""
+        bin: ""
+        cpuInfo:
+          cpuName: "null"
+          vendor: "null"
+        otherCmds: ""
+        proType: 1
+        speed: 8000
+    uploader: JLink
+  ACQ_F460_LowPower:
+    cppPreprocessAttrs:
+      defineList:
+        - HC32F460
+        - USE_DDL_DRIVER
+        - ACQ_LOW_POWER=1
+      incList:
+        - mcu/HC32F460/port
+        - mcu/HC32F460/ddl/inc
+        - mcu/HC32F460/hc32f460keta_template/common
+        - mcu/HC32F460/hc32f460keta_template/example/GCC/CMSIS/Core/Include
+        - mcu/common
+        - mcu/common/app
+        - mcu/common/bsp
+        - mcu/common/bsp/drivers
+        - mcu/common/device
+        - mcu/common/middleware
+        - mcu/common/protocol
+        - mcu/common/debug
+        - common/protocol
+        - .cmsis/include
+        - mcu/HC32F460/MDK-ARM/RTE/_ACQ_F460_LowPower
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC6
+    toolchainConfigMap:
+      AC6:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: none
+        options:
+          version: 3
+          afterBuildTasks: []
+          asm-compiler:
+            $use: asm-auto
+            defines: []
+            misc-controls: ""
+          beforeBuildTasks: []
+          c/cpp-compiler:
+            CXX_FLAGS: -std=c11 -Wall -Wextra
+            C_FLAGS: -std=c11 -Wall -Wextra
+            language-c: c99
+            language-cpp: c++11
+            link-time-optimization: true
+            one-elf-section-per-function: true
+            optimization: level-3
+            warnings: no-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .bin
+            misc-controls: --keep=*Handler
+            output-format: elf
+            ro-base: "0x0"
+            rw-base: "0x1FFF8000"
+            xo-base: ""
+        scatterFilePath: mcu/HC32F460/MDK-ARM/acq_f460.sct
+        storageLayout:
+          RAM:
+            - id: 1
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 3
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 1
+              isChecked: true
+              mem:
+                size: "0x2f000"
+                startAddr: "0x1fff8000"
+              noInit: false
+              tag: IRAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x1000"
+                startAddr: "0x200f0000"
+              noInit: false
+              tag: IRAM
+          ROM:
+            - id: 1
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 3
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 1
+              isChecked: true
+              isStartup: true
+              mem:
+                size: "0x80000"
+                startAddr: "0x0"
+              tag: IROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x3c0"
+                startAddr: "0x3000c00"
+              tag: IROM
+        useCustomScatterFile: true
+    uploadConfigMap:
+      JLink:
+        baseAddr: ""
+        bin: ""
+        cpuInfo:
+          cpuName: "null"
+          vendor: "null"
+        otherCmds: ""
+        proType: 1
+        speed: 8000
+    uploader: JLink

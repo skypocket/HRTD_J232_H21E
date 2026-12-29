@@ -1,0 +1,67 @@
+# HC32F460KETA 采集单元验证固件
+
+[2026-12-23 台架问题分析记录](F460_问题分析记录报告.md)
+
+Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板，使用 Arm Compiler 6。应用、录波、H21E 帧处理和 PPS 时隙使用 [MCU 公共源码](../common/)，板级实现位于 `port`。XHSC LL 取自 [hc32-f4-series 固定版本](https://github.com/RT-Thread-packages/hc32-f4-series/tree/e304d670dfe0a18f1ad06a5707b44ae6c8ad710c/hc32f460)，许可见 `ddl/LICENSE`。
+
+| Keil 目标（推荐配置） | 宏 | 运行配置 |
+| --- | --- | --- |
+| ACQ_F460_Debug | `ACQ_LOW_POWER=0` | 采样与 H21E 业务、USART3 调试口、状态灯 |
+| ACQ_F460_LowPower | `ACQ_LOW_POWER=1` | 采样与 H21E 业务，主循环空闲时执行 WFI |
+
+实际功能以 Keil Define 为准。若 Debug 目标也设为 `ACQ_LOW_POWER=1`，需改为 `0` 并重新编译才能使用调试命令。低功耗目标不初始化 USART3 和状态灯 GPIO。USB、SDIO、CAN、SPI、I²C 及其他未使用外设保持时钟关闭。连续 ADC、DMA、定时器和业务 USART 保持运行，WFI 暂停 CPU。SysTick 保留 1 ms 调度节拍。
+
+## 首轮验证接线
+
+| 信号 | HC32 引脚 | 功能 |
+| --- | --- | --- |
+| 模拟输入 | PA1 | ADC1_IN1，单通道 12 位，默认 PGA1 ×2 |
+| PPS 输入 | PA9 | Timer6_2 PWMA 硬件捕获。验证板此引脚同时接 USB VBUS 检测，PPS 联调时使用独立供电并断开板载 USB |
+| 故障输入 | PB0 | Timer6_2 PWMB 上升沿捕获 |
+| Server 接收 | PA2 | USART1_TX → Server GPIO20 |
+| Server 发送 | PA3 | USART1_RX ← Server GPIO19 |
+| WAKE | PC2 | 输出 → Server GPIO25 |
+| READY | PC3 | 输入 ← Server GPIO26 |
+| 模组复位 | PB10 | 低有效输出，模组复位脚接出时使用 |
+| 调试串口 | PC7／PC8 | USART3 TX／RX，115200、8N1，调试目标启用。验证板不插 TF 卡 |
+| 状态灯 | PA6 | 调试目标启用 |
+
+无线串口为 1 Mbit/s、8N1。三端共地。模拟信号源接 AVSS，输入限制在实测 VREFL 至 VREFH 内。
+
+## USART3 调试命令
+
+调试目标在 PC7／PC8 启用 USART3，配置为 115200、8N1。发送文本命令并附加回车或换行。
+
+| 命令 | 功能 |
+| --- | --- |
+| `help` | 显示命令帮助 |
+| `status` | 读取 PPS、故障捕获、采样计数、H21E 链路和发送窗口状态 |
+| `timing` | 读取相邻 PPS 原始 tick、拒绝边沿数和最近的 ADC 重启原因 |
+| `version` | 查询固件及协议版本 |
+| `h21e` | 提交一条 H21E 台架业务测试帧，返回本地提交状态 |
+
+`rf`、`param` 和 `RFTEST` 在当前验证固件中返回服务未启用。低功耗目标关闭 USART3。
+
+USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` 时让程序连续运行，发送 `68 65 6C 70 0D`（十六进制）。Keil Watch 可读取 `s_debug_rx_bytes`、`s_debug_rx_eol`、`s_debug_rx_errors` 和 `s_debug_rx_dropped`，分别核对有效字节、行尾、硬件错误和缓冲溢出。
+
+## 采样与时标
+
+在 Keil 的 `Options for Target → C/C++ → Define` 中设置 `ACQ_ADC_RATE_HZ` 后全量构建。省略该宏时使用 [port/adc_config.h](port/adc_config.h) 的默认值。三档固定使用 PA1，PGA1 以 AVSS 为参考，默认增益为 `ADC_PGA_GAIN_2`。按芯片数据手册的 PGA 输入范围，AVCC 为 3.3 V 时，2 倍增益下建议将 PA1 信号控制在 0.165～1.485 V。
+
+| Keil Define | 标称采样率 | 每点 Timer6 计数 | 录波环时长 | 故障前／后时长 |
+| --- | --- | --- | --- | --- |
+| `ACQ_ADC_RATE_HZ=1000000` | 1 MS/s | 16 | 61.44 ms | 2.56／5.12 ms |
+| `ACQ_ADC_RATE_HZ=25600`（默认） | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
+| `ACQ_ADC_RATE_HZ=12800` | 12.8 kS/s | 1250 | 4.8 s | 200／400 ms |
+
+测试 1 MS/s 时，在当前目标的 Define 中保留原有芯片和驱动宏，设置 `ACQ_ADC_RATE_HZ=1000000,ACQ_SYSCLK_MHZ=64`。若已有同名宏，直接修改其值。依次将 `ACQ_SYSCLK_MHZ` 改为 64、32、16、8 并分别全量编译。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 每 61.44 ms 回绕时及无线收发期间有无丢点。
+
+两路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。1 MS/s 档下，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在该档约每 71.6 分钟触发一次采样重启。
+
+低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。三档均使用片内 HRC，实际采样率和串口波特率随 HRC 精度变化。
+
+Timer6_2 负责 PPS 和故障硬件捕获，并用比较事件启动 Timer6_1。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH0 发送。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。
+
+PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔 0.5 s，正常的整秒锁定窗口为标称值 ±8 ms。该门限覆盖片内 HRC 与 Client 软件 PPS 的误差。PPS 周期接近 1 s 时，可用 `timing` 的 `period_ticks` 除以上表的每点计数，估算每秒触发次数。应同时检查帧计数和重启次数，确认 ADC 与 DMA 持续工作。`reason=poll_gap` 表示主循环错过一圈 DMA 游标的核对期限，`gap_us` 为重启时的服务间隔。
+
+本工程为独立验证镜像，运行路径覆盖 ADC 采样、故障录波、PPS 时隙和 H21E 业务。CMT2300A、板载存储和量产 Bootloader 未接入。采样波形、首帧相位、无线握手及实际 MCU 功耗属于台架实测项目。

@@ -1,15 +1,37 @@
 # HRTD-J232 采集单元固件
 
-本仓库从 H21E Server 空闲休眠版建立基线。`baseline/server-idle-sleep-20261222` 标记该轮源码、工程配置和构建交付物。
+主控采用 **HC32F460**，星闪采用 **H21E**。采集侧 MCU 通过串口连接 H21E Server，汇集侧运行 H21E Client。开发从 [HC32F460 接线、参数和调试命令](mcu/HC32F460/README.md) 开始。
 
-| 目录 | 用途 |
+## 工程入口
+
+| 任务 | 入口 | 说明 |
+| --- | --- | --- |
+| 编译采集固件 | [Keil 工程](mcu/HC32F460/MDK-ARM/ACQ_HC32F460.uvprojx) | Arm Compiler 6，目标为 `ACQ_F460_Debug` 和 `ACQ_F460_LowPower` |
+| 使用 VS Code 和 EIDE | [ACQ_HC32F460.code-workspace](ACQ_HC32F460.code-workspace) | 从仓库根目录打开，工程配置位于 `.eide/` |
+| 编译星闪采集侧 | [wireless/server](wireless/server/sdk/H21E_SERVER.hiproj) | HiSpark 目标 `standard-bs21e-1100e` |
+| 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
+| 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
+
+Keil 固件输出到 `mcu/HC32F460/MDK-ARM/output/<目标名>/`，EIDE 输出到 `build/eide/`。构建前核对目标宏，尤其是 `ACQ_LOW_POWER`、`ACQ_SYSCLK_MHZ` 和 `ACQ_ADC_RATE_HZ`。历史记录中的参数只适用于对应测试。新检出后需要从同版 HiSpark SDK 补齐两端各自的 `sdk/tools/bin/compiler/`。
+
+## 修改代码时去哪找
+
+| 目录 | 职责 |
 | --- | --- |
-| `ACQ_F407` | STM32F407 主控，入口为 `ACQ_F407_MX.ioc` 和 `MDK-ARM/ACQ_F407_MX.uvprojx` |
-| `H21E_SERVER` | H21E 采集侧，基线版本接入空闲休眠、GPIO25 唤醒及 UART RX DMA 恢复 |
-| `H21E_CLIENT` | H21E 汇集侧 |
-| `HRTD_J232_Common` | H21E 公共协议、定时及固件适配 |
-| `firmware-baseline` | 建库时三个工程已有的构建产物及 SHA-256 清单 |
+| [mcu/HC32F460/port](mcu/HC32F460/port/) | 板级初始化、采样、DMA、串口和应用入口。芯片驱动与启动模板在相邻的 `ddl/` 和 `hc32f460keta_template/` |
+| [mcu/common](mcu/common/) | 两款 MCU 共用的采集业务、录波、时隙、协议、中间件、设备及调试代码。部分适配文件沿用早期文件名 |
+| [common/protocol](common/protocol/) | MCU 与两个 H21E 工程共享的帧编解码、版本标识和协议相关类型 |
+| [common/wireless](common/wireless/) | H21E 两端共用的分段重组、PHY、台架地址、固件服务和 RISC-V 工具链配置 |
+| [common/tests](common/tests/) | 两端传输、UART 裸帧和 CRC 测试 |
+| [wireless/server](wireless/server/) 和 [wireless/client](wireless/client/) | 分别存放采集侧和汇集侧应用及各自的 SDK。两端直接编译公共源码 |
+| [mcu/STM32F407](mcu/STM32F407/) | 兼容工程，保留 CubeMX、Keil、STM32 驱动及旧板测试支持。HC32F460 固件不依赖此目录 |
+| [tools](tools/) | 串口自检、功耗采集工具和离线测试入口 |
+| [firmware-baseline](firmware-baseline/) | 建库基线 `baseline/server-idle-sleep-20261222`，含 F407 及 H21E 两端的历史固件与 SHA-256 清单。此处没有 HC32F460 固件 |
 
-F407 使用 STM32CubeMX 与 Keil MDK，工程的器件支持包为 `Keil.STM32F4xx_DFP.3.1.1`。两套 H21E 工程分别使用各自 SDK 目录中的 HiSpark 工程，构建目标均为 `standard-bs21e-1100e`。新检出工作区时，需从同版 HiSpark SDK 补齐各自的 `sdk/tools/bin/compiler` 目录。供应商的板级源码、配置、预编译协议库和打包脚本随仓库保留。
+## 离线验证
 
-基线中的 Server 休眠版已通过 HiSpark 构建与打包，以及 Server、Client 和公共协议主机测试。实际休眠深度、保持连接和唤醒首帧待台架验证。F407 和 Client 固件是建库时已有的构建产物。
+在仓库根目录运行 `pwsh -File .\tools\test.ps1`，需要 GCC。脚本依次执行 MCU、Server、Client、公共协议测试和串口帧自检，不会烧录或打开串口。MCU 录波测试沿用 F407 的采样参数，HC32F460 的实际采样与功耗仍需台架验证。
+
+运行 `pwsh -File .\tools\replay\replay.ps1` 可用真实的 H21E 角色和串口代码测试模式切换、DMA 拒绝后的重试及缺口恢复。硬件接口由主机替身提供。脚本另读 `build/1437_tx.bin` 和 `build/1555_test.bin`，缺少采样文件时会明确跳过对应的回放。
+
+`docs/`、`data/`、`build/`、`History/` 和 `bearpi-pico_h2821e/` 仅在本机保存。旧模板、固件快照、日志和迁移备份可在 [2026-12-29 归档](History/20261229/README.md) 中查找。`build/` 还包含调试工具、回放输入和报告数据，请保留这些文件。

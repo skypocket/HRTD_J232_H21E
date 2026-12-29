@@ -1,6 +1,6 @@
 # HRTD-J232 代码规范
 
-本规范适用于 `ACQ_F407`、`H21E_CLIENT`、`H21E_SERVER` 和 `HRTD_J232_Common`。设计文档与真实硬件约束优先；本规范补充写法与注释要求。
+本规范适用于 `mcu/HC32F460`、`mcu/common`、`mcu/STM32F407`、`wireless/client`、`wireless/server` 和 `common`。设计文档与真实硬件约束优先；本规范补充写法与注释要求。
 
 ## 1 语言与文件
 
