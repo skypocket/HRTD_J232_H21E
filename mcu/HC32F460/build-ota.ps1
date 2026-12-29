@@ -20,8 +20,13 @@ foreach($name in 'OTA_Boot','OTA_App'){
     $cc.Define+=',ACQ_OTA=1'
     if($name -eq 'OTA_Boot'){
         $cc.Define+=',ACQ_BOOT=1'
+        $entry=$target.SelectSingleNode("Groups/Group/Files/File[FileName='entry.c']")
+        $rescue=$entry.CloneNode($true)
+        $rescue.FileName='rescue.c'
+        $rescue.FilePath='..\port\rescue.c'
+        [void]$entry.ParentNode.AppendChild($rescue)
         foreach($file in @($target.SelectNodes('Groups/Group/Files/File'))){
-            if($file.FileName -notin 'entry.c','update.c','startup_hc32f460keta.s','system_hc32f460keta.c','hc32_ll_efm.c','hc32_ll.c','hc32_ll_utility.c'){
+            if($file.FileName -notin 'entry.c','update.c','rescue.c','h21e_wire.c','hc32_ll_clk.c','hc32_ll_usart.c','hc32_ll_gpio.c','hc32_ll_fcg.c','startup_hc32f460keta.s','system_hc32f460keta.c','hc32_ll_efm.c','hc32_ll.c','hc32_ll_utility.c'){
                 [void]$file.ParentNode.RemoveChild($file)
             }
         }
@@ -43,9 +48,13 @@ foreach($name in 'OTA_Boot','OTA_App'){
     $bin=Join-Path $out "$name.bin"
     & (Join-Path $KeilRoot 'ARM\ARMCLANG\bin\fromelf.exe') --bincombined --bincombined_padding=1,0xff --output $bin "$out\$name.axf"
     if($LASTEXITCODE){throw "fromelf failed for $name"}
+    if($name -eq 'OTA_Boot'){
+        $bytes=[IO.File]::ReadAllBytes($bin)
+        if($bytes.Length -gt 32768 -or [BitConverter]::ToUInt32($bytes,1024) -ne 4294962958L){throw 'Invalid Boot size or SWDT ICG'}
+    }
     if($name -eq 'OTA_App'){
         $bytes=[IO.File]::ReadAllBytes($bin)
-        if($bytes.Length -gt 131072 -or [BitConverter]::ToUInt32($bytes,1024) -ne 0x4a324634 -or [BitConverter]::ToUInt32($bytes,1028) -ne 0x8000){throw 'Invalid app layout'}
+        if($bytes.Length -gt 131072 -or [BitConverter]::ToUInt32($bytes,1024) -ne 0x4a324634 -or [BitConverter]::ToUInt32($bytes,1028) -ne 0x8000 -or [BitConverter]::ToUInt32($bytes,1032) -ne 0x4a423037){throw 'Invalid app layout'}
         if($bytes.Length%4){
             $pad=4-($bytes.Length%4)
             [IO.File]::WriteAllBytes($bin,[byte[]]($bytes+(@(255)*$pad)))

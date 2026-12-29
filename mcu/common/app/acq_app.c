@@ -840,7 +840,8 @@ void acq_app_step(void)
 #ifdef HC32F460
     static uint32_t s_reset_ms = 0U;
 #if ACQ_OTA
-    static bool s_confirmed    = false;
+    static uint32_t s_last_health;
+    static uint32_t s_last_frames;
 #endif
     const uint32_t ms          = acq_board_now_ms();
     if (identity_pending() || update_reset_pending()) {
@@ -850,10 +851,13 @@ void acq_app_step(void)
             NVIC_SystemReset();
     }
 #if ACQ_OTA
-    else if (!s_confirmed && ms >= 5000U && hd21e_f407_link_up()) {
+    else if (ms - s_last_health >= 200U) {
         sampling_state_t state = {0};
         sampling_get_state(&state);
-        if (state.frames >= SAMPLING_HALF_FRAMES) s_confirmed = update_confirm();
+        (void)update_health(ms, state.frames != s_last_frames && state.frames >= SAMPLING_HALF_FRAMES,
+                            hd21e_f407_link_up());
+        s_last_frames = state.frames;
+        s_last_health = ms;
     }
 #endif
 #endif

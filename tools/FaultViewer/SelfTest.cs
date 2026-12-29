@@ -264,8 +264,23 @@ internal sealed partial class Viewer
                 }
                 if (!DeviceId.Read(w).Matches(moved)) return 24;
                 if (args.Length == 3)
-                    w.Upgrade(File.ReadAllBytes(args[2]), (i, s) =>
-                                                          {});
+                {
+                    var img = File.ReadAllBytes(args[2]);
+                    var legacy = (byte[])img.Clone();
+                    legacy[1032] ^= 1;
+                    try { Wire.CheckImage(legacy); return 26; }
+                    catch (InvalidDataException) { }
+                    var begin = Wire.Words(99, Wire.Target, (uint)img.Length, Wire.Crc(img, img.Length, 0xedb88320));
+                    w.Call(0x48, begin);
+                    var first = new byte[136];
+                    Wire.Words(99, 0).CopyTo(first, 0);
+                    Array.Copy(img, 0, first, 8, 128);
+                    w.Call(0x49, first);
+                    w.Call(0x43, Wire.Words(99));
+                    bool resumed = false;
+                    w.Upgrade(img, (i, message) => { if (message.Contains("断点 128 /")) resumed = true; });
+                    if (!resumed) return 27;
+                }
                 var post = DeviceId.Read(w);
                 if (!post.Matches(moved) || post.Revision != moved.Revision) return 25;
                 var plan = new BenchPlan(128, 10000, 0, 0, "simulation");
@@ -274,13 +289,39 @@ internal sealed partial class Viewer
                                       {});
                 if (stats.Ok != 10000 || stats.Count != 10000 || stats.Percentile(95) > stats.Percentile(99)) return 7;
                 if (File.ReadAllLines(Directory.GetFiles(log.Folder, "echo_*.csv")[0]).Length != 10001) return 8;
+                if (args.Length == 3)
+                {
+                    bool submitted = false;
+                    bool dropped = false;
+                    Func<byte[], byte[]> boot = p =>
+                    {
+                        if (p[1] == 0x4f)
+                        {
+                            var wrong = (byte[])p.Clone();
+                            wrong[12] ^= 1;
+                            if (step(wrong).Length != 0) throw new Exception("接受了损坏的握手帧");
+                            Wire.Words(Wire.Crc(wrong, 16, 0x82f63b78)).CopyTo(wrong, 16);
+                            if (step(wrong).Length != 0) throw new Exception("接受了不兼容的握手");
+                        }
+                        var response = step(p);
+                        if (p[1] == 0x49 && !dropped)
+                        {
+                            dropped = true;
+                            return new byte[0];
+                        }
+                        return response;
+                    };
+                    using (var direct = new Wire("", 115200, 1, CancellationToken.None, boot, log, null, true))
+                        direct.Rescue(File.ReadAllBytes(args[2]), (i, message) => { submitted = i == 100; });
+                    if (!submitted || !dropped) return 28;
+                }
                 CheckAnalysis(root);
                 CheckRejection();
                 log.Flush();
                 log.Stop();
                 var csv = File.ReadAllText(Path.Combine(log.Folder, "traffic.csv"));
                 foreach (string marker in new[] { "ECHO 回环 应答", "CRC 错误", "未获有效回复", "GRANT", "READ 读块",
-                                                  "CLOSE", "ID_SET 保存身份 应答" })
+                                                  "CLOSE", "救援握手应答", "救援 WRITE 应答", "ID_SET 保存身份 应答" })
                     if (!csv.Contains(marker)) throw new Exception("缺少 " + marker);
             }
             proc.StandardInput.Close();

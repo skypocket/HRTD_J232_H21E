@@ -88,7 +88,7 @@ static bool write_slot(uint32_t addr, const uint8_t *bytes, uint32_t size)
 }
 
 enum { ID_A = 0x6e000U, ID_B = 0x70000U, ID_SEAL = 0x4a494431U };
-_Static_assert(ID_A == SLOT_B + FW_SECTOR && ID_B == ID_A + FW_SECTOR && ID_B + FW_SECTOR <= 0x80000U,
+_Static_assert(ID_A == SLOT_B + FW_SECTOR && ID_B == ID_A + FW_SECTOR && ID_B + FW_SECTOR <= FW_JOURNAL,
                "Identity slots overlap");
 static j232_identity_t running, stored;
 static uint32_t id_slot, id_revision;

@@ -52,6 +52,9 @@ internal static class Codec
                                                  "无完整录波或当前固件不支持 OTA",
                                                  "固件型号、向量或校验不符" };
     static readonly Dictionary<int, string> types = new Dictionary<int, string> {
+        { 0x4f, "救援握手" }, { 0xcf, "救援握手应答" }, { 0x48, "救援 BEGIN" }, { 0xc8, "救援 BEGIN 应答" },
+        { 0x49, "救援 WRITE" }, { 0xc9, "救援 WRITE 应答" }, { 0x4a, "救援 SEAL" }, { 0xca, "救援 SEAL 应答" },
+        { 0x4b, "救援 RESET" }, { 0xcb, "救援 RESET 应答" },
         { 0x10, "DATA_TX" },    { 0x11, "COMPACT_TX" }, { 0x12, "WINDOW_SET" }, { 0x13, "PPS_START" },
         { 0x14, "PPS_STOP" },   { 0x15, "PPS_STATUS" }, { 0x90, "DATA_RX" },    { 0x91, "TX_RESULT" },
         { 0x92, "LINK_STATE" }, { 0x93, "BOOT" },       { 0x94, "RX_OVERRUN" }, { 0x95, "PPS_INFO" },
@@ -80,6 +83,17 @@ internal static class Codec
         s.AppendFormat("   token={0}   len={1}   CRC32C={2:X8} {3}", Wire.U(a, 2), len, crc,
                        bad ? "期望 " + computed.ToString("X8") : "通过");
         if (bad) return s.ToString();
+        if (type == 0x4f && len == 8 || type == 0xcf && len == 9)
+            s.AppendFormat("   型号={0:X8}   ABI={1:X8}", Wire.U(a, len), Wire.U(a, len + 4));
+        if (type >= 0xc8 && type <= 0xcb && len > 0)
+        {
+            s.Append("   状态=" + a[8]);
+            if (len == 5) s.Append("   进度=" + Wire.U(a, 9));
+        }
+        if (type >= 0x48 && type <= 0x4b && len >= 4) s.Append("   任务=" + Wire.U(a, 8));
+        if (type == 0x48 && len == 16)
+            s.AppendFormat("   型号={0:X8}   长度={1}   CRC32={2:X8}", Wire.U(a, 12), Wire.U(a, 16), Wire.U(a, 20));
+        if (type == 0x49 && len >= 8) s.AppendFormat("   偏移={0}   数据={1} B", Wire.U(a, 12), len - 8);
         if (type == 0x12 && len == 13)
             s.AppendFormat("   窗口={0}   方向={1}   开启延迟={2} us   关闭延迟={3} us", Wire.U(a, 8), a[12],
                            Wire.U(a, 13), Wire.U(a, 17));
@@ -158,9 +172,10 @@ internal static class Codec
                            Wire.U(a, k + 12));
         if (op == 0x49 && !resp && n >= 8) s.AppendFormat("   偏移={0}   数据={1} B", Wire.U(a, k + 4), n - 8);
         if (resp && op >= 0x48 && op <= 0x4b && n == 4) s.Append("   进度=" + Wire.U(a, k));
-        if (resp && op == 0x4c && n == 13)
+        if (resp && op == 0x4c && (n == 13 || n == 17))
             s.AppendFormat("   型号={0:X8}   任务={1}   CRC32={2:X8}   状态={3}", Wire.U(a, k), Wire.U(a, k + 4),
                            Wire.U(a, k + 8), a[k + 12]);
+        if (resp && op == 0x4c && n == 17) s.AppendFormat("   ABI={0:X8}", Wire.U(a, k + 13));
         return s.ToString();
     }
 }

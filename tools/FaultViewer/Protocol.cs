@@ -153,7 +153,7 @@ internal sealed class Wire : IDisposable
     readonly TraceBook trace;
     readonly bool owned;
     public Wire(string com, int baud, byte selected, CancellationToken token, Func<byte[], byte[]> test = null,
-                TraceBook log = null, SerialPort shared = null)
+                TraceBook log = null, SerialPort shared = null, bool direct = false)
     {
         node = selected;
         cancel = token;
@@ -166,7 +166,7 @@ internal sealed class Wire : IDisposable
         port = shared ?? OpenPort(com, baud);
         try
         {
-            EnterData();
+            if (!direct) EnterData();
         }
         catch
         {
@@ -249,13 +249,13 @@ internal sealed class Wire : IDisposable
         }
     }
     // 允许 Shell 回显、BOOT、异步 STATUS、断帧与坏 CRC 混入，按长度和 CRC32C 重新同步。
-    byte[] Parse()
+    byte[] Parse(byte expected = 0)
     {
         for (int i = 0; i + 12 <= buf.Count; ++i)
         {
-            if (buf[i] != 1 || (buf[i + 1] != 0x90 && buf[i + 1] != 0x91)) continue;
+            if (buf[i] != 1 || (expected != 0 ? buf[i + 1] != expected : buf[i + 1] != 0x90 && buf[i + 1] != 0x91)) continue;
             int len = buf[i + 6] + 256 * buf[i + 7];
-            if (i + 12 + len > buf.Count || (buf[i + 1] == 0x91 ? len != 2 : len < 21 || len > 264)) continue;
+            if (i + 12 + len > buf.Count || (expected != 0 ? len < 1 || len > 9 : buf[i + 1] == 0x91 ? len != 2 : len < 21 || len > 264)) continue;
             byte[] frame = buf.GetRange(i, 12 + len).ToArray();
             if (Crc(frame, 8 + len, 0x82f63b78) != U(frame, 8 + len)) continue;
             buf.RemoveRange(0, i + len + 12);
@@ -470,35 +470,97 @@ internal sealed class Wire : IDisposable
     }
     public static void CheckImage(byte[] img)
     {
-        if (img.Length < 1032 || img.Length > 131072 || img.Length % 4 != 0 || U(img, 1024) != Target ||
+        if (img.Length < 1036 || U(img, 1032) != Abi || img.Length > 131072 || img.Length % 4 != 0 || U(img, 1024) != Target ||
             U(img, 1028) != 0x8000 || U(img, 0) <= 0x1fff8000 || U(img, 0) > 0x20027000 || U(img, 0) % 8 != 0 ||
-            U(img, 4) < 0x8408 || U(img, 4) >= 0x8000 + img.Length || U(img, 4) % 2 == 0)
+            U(img, 4) < 0x840c || U(img, 4) >= 0x8000 + img.Length || U(img, 4) % 2 == 0)
             throw new InvalidDataException("请选择 HC32F460 的 OTA_App.bin，不能使用直烧镜像、Boot 或 H21E 固件。");
+    }
+    const uint Abi = 0x4a423037;
+    void WriteImage(byte[] img, uint id, uint crc, Func<byte, byte[], byte[]> call, Action<int, string> show)
+    {
+        var start = call(0x48, Words(id, Target, (uint)img.Length, crc));
+        if (start.Length != 4 || U(start, 0) > img.Length ||
+            (U(start, 0) != img.Length && U(start, 0) % 128 != 0)) throw new InvalidDataException("暂存区初始偏移错误");
+        int offset = (int)U(start, 0);
+        if (offset > 0)
+        {
+            string msg = "已核对断点 " + offset + " / " + img.Length + " 字节";
+            if (trace != null) trace.Note(msg);
+            show(offset * 95 / img.Length, msg);
+        }
+        for (int i = offset; i < img.Length; i += 128)
+        {
+            int n = Math.Min(128, img.Length - i);
+            var chunk = new byte[8 + n];
+            Array.Copy(Words(id, (uint)i), chunk, 8);
+            Array.Copy(img, i, chunk, 8, n);
+            var ack = call(0x49, chunk);
+            if (ack.Length != 4 || U(ack, 0) != i + n) throw new InvalidDataException("写入进度不一致");
+            show((i + n) * 95 / img.Length, "写入 MCU 暂存区  " + (i + n) + " / " + img.Length);
+        }
+        var seal = call(0x4a, Words(id));
+        if (seal.Length != 4 || U(seal, 0) != img.Length) throw new InvalidDataException("校验进度不一致");
+        show(96, "校验通过，准备复位。请保持供电");
+        cancel.ThrowIfCancellationRequested();
+    }
+    byte[] Direct(byte op, byte[] body, int attempts, int timeout)
+    {
+        for (int i = 0; i < attempts; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (++seq == 0) ++seq;
+            byte[] packet = new byte[12 + body.Length];
+            packet[0] = 1;
+            packet[1] = op;
+            Words(seq).CopyTo(packet, 2);
+            BitConverter.GetBytes((ushort)body.Length).CopyTo(packet, 6);
+            body.CopyTo(packet, 8);
+            Words(Crc(packet, packet.Length - 4, 0x82f63b78)).CopyTo(packet, packet.Length - 4);
+            Send(packet);
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < timeout)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var r = Parse((byte)(op | 128));
+                if (r == null)
+                {
+                    if (exchange != null) break;
+                    try { Accept(ReadPort(port)); }
+                    catch (TimeoutException) { }
+                    continue;
+                }
+                if (U(r, 2) != seq) continue;
+                if (r[8] != 0)
+                    throw new InvalidDataException(r[8] < Codec.Errors.Length ? Codec.Errors[r[8]] : "救援请求被拒绝");
+                return Codec.Bytes(r, 9, S(r, 6) - 1);
+            }
+        }
+        throw new TimeoutException(op == 0x4f ? "未连接引导器，请核对接线、引导器版本并在等待时按复位键。" :
+            op == 0x4b ? "未收到复位应答，请先核对实际启动版本。" : "串口救援超时，重新选择同一镜像可续传。");
+    }
+    public void Rescue(byte[] img, Action<int, string> show)
+    {
+        CheckImage(img);
+        show(0, "等待引导器，请现在按 MCU 复位键");
+        var hello = Direct(0x4f, Words(Target, Abi), 140, 160);
+        if (hello.Length != 8 || U(hello, 0) != Target || U(hello, 4) != Abi)
+            throw new InvalidDataException("引导器与镜像不兼容");
+        uint id = NextId();
+        WriteImage(img, id, Crc(img, img.Length, 0xedb88320), (op, data) => Direct(op, data, 3, 1800), show);
+        var reset = Direct(0x4b, Words(id), 1, 2000);
+        if (reset.Length != 4 || U(reset, 0) != img.Length) throw new InvalidDataException("复位应答异常，请核对启动版本");
+        show(100, "救援镜像已提交，请在复位后核对运行版本");
     }
     public void Upgrade(byte[] img, Action<int, string> show)
     {
         CheckImage(img);
         uint id = NextId(), crc = Crc(img, img.Length, 0xedb88320);
         var info = Call(0x4c, new byte[0], 12);
-        if (info.Length != 13 || U(info, 0) != Target) throw new InvalidDataException("MCU 型号不符");
+        if (info.Length != 17 || U(info, 0) != Target || U(info, 13) != Abi) throw new InvalidDataException("设备或引导版本不兼容，请先用调试器烧录匹配的 OTA_Factory.hex");
         bool committed = false;
         try
         {
-            var start = Call(0x48, Words(id, Target, (uint)img.Length, crc));
-            if (start.Length != 4 || U(start, 0) != 0) throw new InvalidDataException("暂存区初始偏移错误");
-            for (int i = 0; i < img.Length; i += 128)
-            {
-                int n = Math.Min(128, img.Length - i);
-                var chunk = new byte[8 + n];
-                Array.Copy(Words(id, (uint)i), chunk, 8);
-                Array.Copy(img, i, chunk, 8, n);
-                var ack = Call(0x49, chunk);
-                if (ack.Length != 4 || U(ack, 0) != i + n) throw new InvalidDataException("写入进度不一致");
-                show((i + n) * 95 / img.Length, "写入 MCU 暂存区  " + (i + n) + " / " + img.Length);
-            }
-            Call(0x4a, Words(id));
-            show(96, "校验通过，准备复位。请保持供电");
-            cancel.ThrowIfCancellationRequested();
+            WriteImage(img, id, crc, (op, data) => Call(op, data), show);
             committed = true;
             try
             {
@@ -508,13 +570,13 @@ internal sealed class Wire : IDisposable
             {
             }
             show(97, "等待复位、重新建链和试运行确认");
-            for (int i = 0; i < 55; ++i)
+            for (int i = 0; i < 90; ++i)
             {
                 Thread.Sleep(700);
                 try
                 {
                     info = Call(0x4c, new byte[0], 1);
-                    if (info.Length != 13 || U(info, 0) != Target || U(info, 4) != id || U(info, 8) != crc) continue;
+                    if (info.Length != 17 || U(info, 0) != Target || U(info, 13) != Abi || U(info, 4) != id || U(info, 8) != crc) continue;
                     if (info[12] == 2)
                     {
                         // 复位后 MCU 会话已清除，Client 仍需按原会话释放路由。

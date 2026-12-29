@@ -3,6 +3,10 @@
 #define HRTD_J232_VERSION_H
 
 /** 编译进固件的版本：语义版本 + 实际编译日期时间。 */
+#if defined(HC32F460)
+#define HRTD_J232_FW_VERSION "v0.7.0 " __DATE__ " " __TIME__
+#else
 #define HRTD_J232_FW_VERSION "v0.6.0 " __DATE__ " " __TIME__
+#endif
 
 #endif

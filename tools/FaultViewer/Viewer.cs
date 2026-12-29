@@ -6,7 +6,7 @@ using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.0.0")]
 
 namespace J232
 {
@@ -246,28 +246,8 @@ internal sealed partial class Viewer : Form
                 }
             }
         };
-        upgrade.Click += async (s, e) =>
-        {
-            using (var d = new OpenFileDialog { Filter = "HC32F460 OTA 应用|*.bin" })
-            {
-                if (d.ShowDialog() != DialogResult.OK) return;
-                try
-                {
-                    var image = File.ReadAllBytes(d.FileName);
-                    Wire.CheckImage(image);
-                    if (MessageBox.Show(
-                            "将向 " + phase.Text + " 写入 " + image.Length +
-                                " 字节并重启。升级时暂停录波。仅限已装引导器的隔离台架，请保持供电。继续吗？",
-                            "确认升级", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                            MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-                        await Run(image);
-                }
-                catch (Exception ex)
-                {
-                    status.Text = ex.Message;
-                }
-            }
-        };
+        upgrade.Click += async (s, e) => await PickUpgrade(false);
+        rescueButton.Click += async (s, e) => await PickUpgrade(true);
         FormClosing += (s, e) =>
         {
             if (stop != null)
@@ -298,14 +278,45 @@ internal sealed partial class Viewer : Form
         fft.Enabled = save.Enabled = saveWave.Enabled = true;
         status.Text = "滚轮缩放，单击选择查看位置，右键复位。橙线表示触发点，纵轴为 12 位 ADC 原码。";
     }
+    async Task PickUpgrade(bool rescue)
+    {
+        if (rescue && terminal != null)
+        {
+            status.Text = "请先关闭已打开的串口，选择 MCU 直连串口";
+            return;
+        }
+        using (var d = new OpenFileDialog { Filter = "HC32F460 OTA 应用|*.bin" })
+        {
+            if (d.ShowDialog() != DialogResult.OK) return;
+            try
+            {
+                var image = File.ReadAllBytes(d.FileName);
+                Wire.CheckImage(image);
+                string target = rescue ?
+                    "直连 " + com.Text + "，固定 115200 8N1，不按相别寻址。\r\n" +
+                    "请将 MCU 的 PC7 (TX) 接适配器 RX，PC8 (RX) 接 TX，并共地。\r\n" +
+                    "确认后请按 MCU 复位键。需预装 v0.7 引导器。\r\n" :
+                    "通过星闪向 " + phase.Text + " 升级，期间暂停录波。\r\n";
+                if (MessageBox.Show(target + "将写入 " + image.Length +
+                    " 字节并重启，仅限隔离台架。请保持供电。继续吗？",
+                    rescue ? "确认串口救援" : "确认升级", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                    await Run(image, title: rescue ? "串口救援" : "MCU 升级", rescue: rescue);
+            }
+            catch (Exception ex)
+            {
+                status.Text = ex.Message;
+            }
+        }
+    }
     async Task Run(byte[] image, byte[] echoData = null, int count = 1,
-                   Action<Wire, string, CancellationToken> job = null, string title = null, bool reportsOnly = false)
+                   Action<Wire, string, CancellationToken> job = null, string title = null, bool reportsOnly = false, bool rescue = false)
     {
         int speed;
         if (stop != null) return;
         string name = com.Text.Trim();
         byte node = (byte)(phase.SelectedIndex + 1);
-        if (name.Length == 0 || !int.TryParse(baud.Text, out speed) || speed <= 0)
+        if (name.Length == 0 || !int.TryParse(rescue ? "115200" : baud.Text, out speed) || speed <= 0)
         {
             status.Text = "请先选择串口和波特率";
             return;
@@ -333,7 +344,7 @@ internal sealed partial class Viewer : Form
                 else
                     BeginCapture();
             }
-            log.Note(name + "  " + speed + "  8N1   " + phase.Text + "   " +
+            log.Note(name + "  " + speed + "  8N1   " + (rescue ? "USART3" : phase.Text) + "   " +
                      (title ?? (echoData != null ? "星闪回环"
                                 : image == null  ? "读取故障"
                                                  : "MCU 升级")));
@@ -348,12 +359,14 @@ internal sealed partial class Viewer : Form
             Wave result =
                 await Task.Run(() =>
                                {
-                                   using (var link = new Wire(name, speed, node, stop.Token, null, log, terminal))
+                                   using (var link = new Wire(name, speed, node, stop.Token, null, log, terminal, rescue))
                                    {
                                        if (job != null)
                                            job(link, dir, stop.Token);
                                        else if (echoData != null)
                                            link.Echo(echoData, count, show);
+                                       else if (rescue)
+                                           link.Rescue(image, show);
                                        else if (image != null)
                                            link.Upgrade(image, show);
                                        else
@@ -386,7 +399,8 @@ internal sealed partial class Viewer : Form
         }
         catch (OperationCanceledException)
         {
-            Report(job != null        ? title + "已停止"
+            Report(rescue ? "串口救援已取消。引导器空闲 15 秒后复位，重新选择同一镜像可续传。"
+                   : job != null        ? title + "已停止"
                    : echoData != null ? "回环已取消"
                                       : "已取消。未释放的授权将在空闲 10 秒后失效。");
         }

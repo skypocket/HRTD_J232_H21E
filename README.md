@@ -4,7 +4,13 @@
 
 ## 三相安装
 
-v0.6.0 使用一份 HC32F460 应用和一份采集侧 H21E Server 固件。首次从固定地址版迁移时同步更新 MCU、Server、Client 和工作台。新板默认组 1、A 相，设备编号由芯片 UID 生成。逐台上电，在工作台“设备配置”页读取并设置三项身份。具体步骤见[三相配机与改组](DESIGN.md#设备身份与三相配机)。
+三相共用同一份 HC32F460 应用和同一份采集侧 H21E Server 固件。首次从固定地址版迁移时同步更新 MCU、Server、Client 和工作台。新板默认组 1、A 相，设备编号由芯片 UID 生成。逐台上电，在工作台“设备配置”页读取并设置三项身份。具体步骤见[三相配机与改组](DESIGN.md#设备身份与三相配机)。
+
+## 升级与救援
+
+HC32F460 和工作台 v0.7.0 配套 H21E Server、Client v0.6.0。首次安装或从旧引导器迁移，先备份配置，再用调试器写入 `OTA_Factory.hex`。按[分区说明](DESIGN.md#mcu-ota)清理升级元数据和续传日志，保留参数与身份区。
+
+后续无线升级和“设备配置”页的串口救援均选 `OTA_App.bin`。中断后重选同一文件即可续传。新应用未通过试运行时，看门狗复位后由引导器恢复可用备份。串口救援使用 PC7、PC8，详见[接线和操作](DESIGN.md#bootloader-串口救援)。
 
 ## 工程入口
 
@@ -18,7 +24,7 @@ v0.6.0 使用一份 HC32F460 应用和一份采集侧 H21E Server 固件。首�
 | 编译星闪采集侧 | [wireless/server](wireless/server/sdk/H21E_SERVER.hiproj) | HiSpark 目标 `standard-bs21e-1100e` |
 | 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
 | Windows 星闪联调工作台 | [Visual Studio 工程](tools/FaultViewer/J232Viewer.sln) 和 [操作说明](DESIGN.md#windows-上位机) | 运行 `pwsh -File tools/FaultViewer/build.ps1`。支持五路监测、串口透传、压力测试、双速录波、频谱、[采集参数](DESIGN.md#采集参数)、[PM9817D 功耗报表](DESIGN.md#功耗测试)和 MCU 升级 |
-| 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1)，首次部署使用 Boot 和偏移应用，后续无线升级仅选 `OTA_App.bin` |
+| 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1) | 首次有线写入合并镜像，后续无线升级仅选 `OTA_App.bin` |
 | 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
 
 Keil 固件输出到 `mcu/HC32F460/MDK-ARM/output/<目标名>/`，EIDE 输出到 `build/eide/`。构建前核对目标宏，尤其是 `ACQ_LOW_POWER`、`ACQ_SYSCLK_MHZ` 和 `ACQ_ADC_RATE_HZ`。历史记录中的参数只适用于对应测试。新检出后需要从同版 HiSpark SDK 补齐两端各自的 `sdk/tools/bin/compiler/`。

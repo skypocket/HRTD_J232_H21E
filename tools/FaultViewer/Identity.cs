@@ -85,7 +85,7 @@ internal sealed partial class Viewer
     readonly NumericUpDown nextDevice = Number(1, 65535, 1, 1), nextGroup = Number(1, 65535, 1, 1),
                            hubGroup = Number(1, 65535, 1, 1);
     readonly Button readId = Btn("读取设备"), saveId = Btn("保存并重启设备"), readHub = Btn("查询汇集组"),
-                    changeHub = Btn("切换汇集组");
+                    changeHub = Btn("切换汇集组"), rescueButton = Btn("串口救援");
     readonly Label hubInfo = Line(), idInfo = Line(), idHint = Line();
     readonly Label[] peers = { Line(), Line(), Line() };
     DeviceId selectedId;
@@ -130,7 +130,7 @@ internal sealed partial class Viewer
         idInfo.ForeColor = Teal;
         p.Controls.Add(idInfo);
         p.Controls.Add(Strip(readId, LabelOf("新相别"), nextPhase, LabelOf("设备编号"), nextDevice, LabelOf("组号"),
-                             nextGroup, saveId));
+                             nextGroup, saveId, rescueButton));
         idHint.Text = "编号和组号均为 1 至 65535。同组相别和设备编号应分别唯一。保存前请核对离线设备和目标组。";
         p.Controls.Add(idHint);
         var notes = Line();
@@ -140,7 +140,7 @@ internal sealed partial class Viewer
         notes.Padding = new Padding(12, 5, 8, 5);
         p.Controls.Add(notes);
         var foot = Line();
-        foot.Text = "采集端身份独立保存。恢复采集参数或升级 MCU 应用时保留。";
+        foot.Text = "升级保留采集端身份。串口救援需先关闭串口，再选择直连 MCU 的端口，按提示复位。";
         p.Controls.Add(foot);
         com.TextChanged += (s, e) => ClearIdentity();
         baud.TextChanged += (s, e) => ClearIdentity();
@@ -154,6 +154,7 @@ internal sealed partial class Viewer
     void EnableIdentity()
     {
         bool free = stop == null && !powerWorking;
+        rescueButton.Enabled = free && terminal == null;
         readId.Enabled = readHub.Enabled = hubGroup.Enabled = changeHub.Enabled = free;
         nextDevice.Enabled = nextPhase.Enabled = nextGroup.Enabled = saveId.Enabled = free && selectedId != null;
     }

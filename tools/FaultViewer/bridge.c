@@ -3,6 +3,7 @@
 #include "server.h"
 #include "transfer.h"
 #include "update.h"
+#include "rescue.h"
 #include "settings.h"
 #include "j232_endian.h"
 #include <assert.h>
@@ -45,7 +46,7 @@ static void mock_monitor(uint8_t *out)
 /** @brief 模拟扇区擦除和指定地址的中断。 @param[in] address 扇区地址。 @return 模拟操作成功。 */
 bool test_erase(uint32_t address)
 {
-    assert(address >= FW_APP && address <= 0x70000U && !(address % FW_SECTOR));
+    assert(address >= FW_APP && address <= FW_JOURNAL && !(address % FW_SECTOR));
     if (s_interrupt && address == s_interrupt) {
         s_interrupt = 0U;
         return false;
@@ -56,7 +57,7 @@ bool test_erase(uint32_t address)
 /** @brief 检查地址和擦除状态。 @param[in] address 对齐地址。 @param[in] value 新数据。 @return 模拟写入成功。 */
 bool test_write(uint32_t address, uint32_t value)
 {
-    assert(address >= FW_APP && address < 0x72000U && j232_read_le32(test_flash + address) == UINT32_MAX);
+    assert(address >= FW_APP && address < FW_JOURNAL + FW_SECTOR && j232_read_le32(test_flash + address) == UINT32_MAX);
     if (address == s_fail_word) return false;
     j232_write_le32(test_flash + address, value);
     return true;
@@ -121,6 +122,9 @@ static void branch_tests(void)
     j232_write_le32(p + 8, FW_SIZE + 1U);
     assert(update_command(J232_BEGIN, p, 16, reply, &n) == J232_BAD_IMAGE);
     j232_write_le32(p + 8, 1152);
+    test_flash[FW_TAG_OFFSET] ^= 1U;
+    assert(update_command(J232_BEGIN, p, 16, reply, &n) == J232_BAD_IMAGE);
+    test_flash[FW_TAG_OFFSET] ^= 1U;
     assert(update_command(J232_BEGIN, p, 16, reply, &n) == J232_OK);
     assert(update_command(J232_SEAL, p, 4, reply, &n) == J232_BAD_IMAGE);
     assert(update_command(J232_RESET, p, 4, reply, &n) == J232_INVALID);
@@ -135,8 +139,13 @@ static void boot_tests(void)
     s_interrupt = FW_BACKUP + FW_SECTOR;
     assert(update_boot());
     assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
-    assert(update_boot());
-    assert(update_boot());
+    assert(update_boot() && update_trial());
+    assert(update_health(4999, true, true) && update_trial());
+    assert(update_health(5000, false, true) && update_trial());
+    assert(update_health(29999, true, false) && update_trial());
+    assert(!update_health(30000, true, true) && update_trial());
+    update_test_reset();
+    assert(update_boot() && !update_trial());
     assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
     assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
     memcpy(test_flash, before, sizeof(test_flash));
@@ -151,7 +160,7 @@ static void boot_tests(void)
     memcpy(test_flash, before, sizeof(test_flash));
     assert(update_boot());
     assert(!memcmp(test_flash + FW_APP, before + FW_STAGE, j232_read_le32(test_flash + FW_META)));
-    assert(update_confirm() && update_boot());
+    assert(update_health(5100, true, true) && !update_trial() && update_boot());
     assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
     settings_init();
     assert(j232_id_equal(id, acq_identity()));
@@ -278,14 +287,95 @@ static void settings_tests(void)
     assert(setting(CFG_DEAD) == 10U);
 }
 
+static void resume_tests(void)
+{
+    uint8_t p[8 + J232_BLOCK] = {0};
+    uint8_t reply[17];
+    uint16_t n;
+    uint8_t begin[16];
+    j232_write_le32(begin, 111);
+    j232_write_le32(begin + 4, FW_TARGET);
+    j232_write_le32(begin + 8, FW_SECTOR * 2U);
+    j232_write_le32(begin + 12, 123456);
+    assert(update_command(J232_BEGIN, begin, sizeof(begin), reply, &n) == J232_OK && !j232_read_le32(reply));
+    j232_write_le32(p, 111);
+    for (unsigned i = 0; i < FW_SECTOR + J232_BLOCK; i += J232_BLOCK) {
+        j232_write_le32(p + 4, i);
+        assert(update_command(J232_WRITE, p, sizeof(p), reply, &n) == J232_OK);
+    }
+    update_test_reset();
+    j232_write_le32(begin, 222);
+    assert(update_command(J232_BEGIN, begin, sizeof(begin), reply, &n) == J232_OK);
+    assert(j232_read_le32(reply) == FW_SECTOR + J232_BLOCK);
+    assert(update_command(J232_WRITE, p, sizeof(p), reply, &n) == J232_DENIED);
+    j232_write_le32(p, 222);
+    j232_write_le32(p + 4, FW_SECTOR + J232_BLOCK);
+    s_fail_word = FW_STAGE + FW_SECTOR + J232_BLOCK + 4U;
+    assert(update_command(J232_WRITE, p, sizeof(p), reply, &n) == J232_IO);
+    s_fail_word = 0;
+    update_test_reset();
+    assert(update_command(J232_BEGIN, begin, sizeof(begin), reply, &n) == J232_OK);
+    assert(j232_read_le32(reply) == FW_SECTOR);
+    test_flash[FW_STAGE + 1] ^= 1U;
+    update_test_reset();
+    assert(update_command(J232_BEGIN, begin, sizeof(begin), reply, &n) == J232_OK && !j232_read_le32(reply));
+    j232_write_le32(p + 4, 0);
+    assert(update_command(J232_WRITE, p, sizeof(p), reply, &n) == J232_OK);
+    begin[12] ^= 1U;
+    assert(update_command(J232_BEGIN, begin, sizeof(begin), reply, &n) == J232_OK && !j232_read_le32(reply));
+    update_test_reset();
+}
+
+/* 用实际 Boot 裸帧接收器对接 Windows 客户端，模拟 APP 和备份均无效。 */
+static void rescue_exchange(const char *line)
+{
+    static rescue_t state;
+    if (!state.active) {
+        update_test_reset();
+        memset(test_flash + FW_APP, 0xff, FW_META + FW_SECTOR - FW_APP);
+        assert(!update_boot());
+        update_rescue_mode(false);
+    }
+    h21e_record_t out;
+    bool ready = false;
+    for (size_t i = 0; line[i] && line[i] != '\n' && line[i] != '\r'; i += 2U) {
+        char hex[3] = {line[i], line[i + 1], 0};
+        if (rescue_byte(&state, (uint8_t)strtoul(hex, NULL, 16), &out)) ready = true;
+    }
+    if (ready) {
+        uint8_t wire[H21E_UART_FRAME_MAX];
+        const size_t n = h21e_encode_uart(&out, wire);
+        for (size_t i = 0; i < n; ++i) printf("%02X", wire[i]);
+        if (update_reset_pending()) {
+            const j232_identity_t id = acq_identity();
+            update_test_reset();
+            static uint8_t committed[sizeof(test_flash)];
+            memcpy(committed, test_flash, sizeof(test_flash));
+            assert(update_boot() && update_trial());
+            assert(!update_boot()); /* 无备份且试运行失败，保持救援模式。 */
+            memcpy(test_flash, committed, sizeof(test_flash));
+            assert(update_boot() && update_trial());
+            assert(update_health(5100, false, false) && update_trial());
+            assert(update_health(5300, true, false) && !update_trial());
+            assert(update_boot());
+            settings_init();
+            assert(j232_id_equal(id, acq_identity()));
+        }
+    }
+    putchar('\n');
+    fflush(stdout);
+}
+
 /** @brief 使用标准输入输出与上位机测试进程交互，不接触串口。 @return 所有断言通过时为零。 */
 int main(void)
 {
     memset(test_flash, 0xff, sizeof(test_flash));
+    j232_write_le32(test_flash + FW_TAG_OFFSET, FW_ICG);
     j232_write_le32(test_flash + FW_APP, 0x20008000U);
     j232_write_le32(test_flash + FW_APP + 4, FW_APP + 0x441U);
     j232_write_le32(test_flash + FW_APP + FW_TAG_OFFSET, FW_TARGET);
     j232_write_le32(test_flash + FW_APP + FW_TAG_OFFSET + 4U, FW_APP);
+    j232_write_le32(test_flash + FW_APP + FW_TAG_OFFSET + 8U, FW_ABI);
     s_wave.state          = BENCH_RECORD_COMPLETE;
     s_wave.saved          = BENCH_RECORD_FRAMES;
     s_wave.consumed_fault = 23U;
@@ -295,6 +385,7 @@ int main(void)
     identity_tests();
     settings_tests();
     branch_tests();
+    resume_tests();
     assert(hd21e_client_init(&s_client, NULL) == OK && hd21e_client_start(&s_client) == OK);
     const h21e_sender_t sender = {.submit = down, .max_value = 80};
     assert(client_set_peer(&s_client.route, 1, 1, &sender));
@@ -308,6 +399,10 @@ int main(void)
     assert(server_poll_window(&s_server, s_now, window.payload[4], &report));
     char line[600] = {0};
     while (fgets(line, sizeof(line), stdin)) {
+        if (line[2] == '4') {
+            rescue_exchange(line);
+            continue;
+        }
         s_received = false;
         s_answered = false;
         s_now += 1000U;

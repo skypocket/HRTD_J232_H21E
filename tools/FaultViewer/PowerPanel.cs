@@ -396,7 +396,8 @@ internal sealed partial class Viewer
     {
         Navigate(powerTab);
         meterPort.Text = "COM3";
-        mcuBuild.Text = serverBuild.Text = clientBuild.Text = "v0.6.0";
+        mcuBuild.Text = "v0.7.0";
+        serverBuild.Text = clientBuild.Text = "v0.6.0";
         powerNote.Text = "低功耗 · 32 MHz · 回环测试";
         powerSource.Text = "模拟数据    ·    A 相    ·    未连接设备";
         var d = new PowerData(0);

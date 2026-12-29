@@ -23,7 +23,7 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 | WAKE | PC2 | 输出 → Server GPIO25 |
 | READY | PC3 | 输入 ← Server GPIO26 |
 | 模组复位 | PB10 | 低有效输出，模组复位脚接出时使用 |
-| 调试串口 | PC7／PC8 | USART3 TX／RX，115200、8N1，调试目标启用。验证板不插 TF 卡 |
+| 调试串口 | PC7／PC8 | USART3 TX／RX，115200、8N1，调试目标和引导器救援窗口启用。验证板不插 TF 卡 |
 | 电池电压、暂态电流、电场、工频电流 | PA4、PA5、PA6、PA7 | ADC2 CH0 至 CH3，12 位顺序扫描，每路 12.8 kS/s |
 | 状态灯 | PC13 | 调试目标启用。旧板须断开 PA6 上的 LED 负载 |
 
@@ -71,4 +71,4 @@ PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔
 
 ADC2 原速环为 1024 帧。暂态电流和电池电压以 12,800 S/s 保存 40 ms。电场和工频电流经低通滤波后按 8 倍抽取，正常保存 320 ms。两组各保留触发前 128 点和触发后 384 点。慢环前窗不够时退回原速快照。运行上位机后，选择汇集端串口和相别，单击“读取故障”。[设计文档](../../DESIGN.md) 给出五路数据的时间轴、独占许可、故障样本格式和上板检查项。
 
-Debug 与 LowPower 可独立直烧。需要无线升级时，运行 `pwsh -File mcu/HC32F460/build-ota.ps1`，首次部署使用 OTA_Boot 和 OTA_App。无线升级只发送 `OTA_App.bin`。升级期间暂停录波。当前为未加密的开发方案，仅限隔离台架。
+Debug 与 LowPower 可独立直烧。需要无线升级时，运行 `pwsh -File mcu/HC32F460/build-ota.ps1`，首次部署及旧版迁移使用调试器写入 `MDK-ARM/output/OTA_Factory.hex`。按[分区表](../../DESIGN.md#mcu-ota)清空提交区与续传日志，勿整片擦除。升级后断电重上电。v0.7 引导器启用 SWDT，每次正常启动预留约 1.2 秒握手窗口。无线升级和[串口救援](../../DESIGN.md#bootloader-串口救援)只发送 `OTA_App.bin`。中断后重选原文件可续传。升级期间暂停录波。当前为未加密的开发方案，仅限隔离台架。

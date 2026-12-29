@@ -155,7 +155,7 @@ internal sealed partial class Viewer
     }
     void SetupWorkspace()
     {
-        Text = "J232   ·   星闪联调工作台    v0.6.0";
+        Text = "J232   ·   星闪联调工作台    v0.7.0";
         BackColor = Color.FromArgb(240, 245, 248);
         ForeColor = Ink;
         var shell = Split(164);
@@ -255,7 +255,7 @@ internal sealed partial class Viewer
         }
         rail.Controls.Add(new Panel());
         var foot = Line();
-        foot.Text = "    v0.6.0   /   台架版";
+        foot.Text = "    v0.7.0   /   台架版";
         foot.ForeColor = Color.LightSteelBlue;
         rail.Controls.Add(foot);
         var main = Stack(58, 54, 0, 9, 31);
@@ -340,7 +340,7 @@ internal sealed partial class Viewer
         a[1] = (byte)(phase.SelectedIndex + 1);
         a[2] = 15;
         Wire.Words(1824, 3840000, 1, 0, 0, 3, 1823, 0, 0, 0, 1000000, 12800).CopyTo(a, 4);
-        Encoding.ASCII.GetBytes("v0.6.0").CopyTo(a, 64);
+        Encoding.ASCII.GetBytes("v0.7.0").CopyTo(a, 64);
         Encoding.ASCII.GetBytes("v0.6.0").CopyTo(a, 96);
         for (int i = 0; i < 150; i++)
         {

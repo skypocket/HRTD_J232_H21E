@@ -26,7 +26,7 @@
 #include "update.h"
 
 #if ACQ_OTA && !defined(ACQ_BOOT)
-__attribute__((section("APP_TAG"), used)) const uint32_t app_tag[2] = {FW_TARGET, FW_APP};
+__attribute__((section("APP_TAG"), used)) const uint32_t app_tag[3] = {FW_TARGET, FW_APP, FW_ABI};
 #else
 /**
  * @brief ICG parameters configuration
@@ -46,7 +46,11 @@ __root static const uint32_t u32ICG[] =
 #error "unsupported compiler!!"
 #endif
 {
+#if defined(ACQ_BOOT)
+    FW_ICG, /* SWDT 硬件启动、独立 10 kHz、65536 周期、全窗口、休眠不停、超时复位。 */
+#else
     0xFFFFFFFFUL,
+#endif
     0xFFFFFFFFUL,
     0xFFFFFFFFUL,
     0xFFFFFFFFUL,
@@ -60,6 +64,7 @@ __root static const uint32_t u32ICG[] =
 #endif
 
 #if defined(ACQ_BOOT)
+#include "rescue.h"
 /** @brief 切到应用栈后直接跳转，不再访问引导程序栈。 @param[in] sp 初始栈顶。 @param[in] pc Thumb 复位入口。 */
 __attribute__((naked, noreturn)) static void launch(uint32_t sp, uint32_t pc)
 {
@@ -69,7 +74,12 @@ __attribute__((naked, noreturn)) static void launch(uint32_t sp, uint32_t pc)
 /** @brief 上电阶段只允许跳转到已检查的应用区。 @return 永不返回。 */
 int32_t main(void)
 {
-    if (update_boot()) {
+    update_kick();
+    const bool bootable = update_boot();
+    update_kick();
+    rescue_window(bootable);
+    if (bootable) {
+        update_kick();
         const uint32_t *vectors = (const uint32_t *)FW_APP;
         SCB->VTOR               = FW_APP;
         __DSB();
