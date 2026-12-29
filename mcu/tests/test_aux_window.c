@@ -1,5 +1,5 @@
 /** @file test_aux_window.c @brief ADC2 硬件捕获时标与 DMA 回绕的无硬件测试。 */
-#include "slow_wave.h"
+#include "aux_trigger.h"
 #include <math.h>
 #include <assert.h>
 /** @brief 测试准备期、跨圈定位、延迟、丢失和前后窗边界。 @return 通过为 0。 */
@@ -20,6 +20,12 @@ int main(void)
     assert(aux_window(start, fault, now + 1024U * AUX_TICKS, 386U, &index) == AUX_GAP);
     assert(aux_window(start, start + 129U * AUX_TICKS, start + 513U * AUX_TICKS, 512U, &index) == AUX_READY && index == 0U);
     static volatile uint16_t raw[AUX_RING][AUX_CHANNELS];
+    assert(!aux_trip(raw, 1025U, 1U, 80U, 20U));
+    raw[1][1] = 90U;
+    assert(aux_trip(raw, 1025U, 1U, 80U, 20U));
+    assert(!aux_trip(raw, 1025U, 1U, 80U, 100U));
+    raw[769][1] = 95U;
+    assert(!aux_trip(raw, 1025U, 1U, 80U, 20U));
     static slow_wave_t s;
     static uint16_t saved[AUX_FRAMES * AUX_CHANNELS];
     for (uint32_t k = 0; k < 7000; ++k) {

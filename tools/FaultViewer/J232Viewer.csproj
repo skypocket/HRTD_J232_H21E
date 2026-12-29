@@ -32,6 +32,7 @@
     <Compile Include="SelfTest.cs" />
     <Compile Include="Workspace.cs" />
     <Compile Include="History.cs" />
+    <Compile Include="Settings.cs" />
     <Compile Include="Spectrum.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

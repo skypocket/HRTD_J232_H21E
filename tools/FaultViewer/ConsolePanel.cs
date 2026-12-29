@@ -276,6 +276,7 @@ internal sealed partial class Viewer
     void EnableControls()
     {
         bool free = stop == null;
+        SettingsEnabled();
         compact.Enabled = free && terminal == null && capture.Checked;
         if (!compact.Enabled && free) compact.Checked = false;
         period.Enabled = size.Enabled = mode.Enabled = delay.Enabled = openEntry.Enabled = free;

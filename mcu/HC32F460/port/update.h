@@ -20,6 +20,8 @@ enum {
 uint8_t update_command(uint8_t op, const uint8_t *body, size_t length, uint8_t *reply, uint16_t *size);
 /** @brief 返回复位请求状态，收到复位答复后由主循环处理。 @return 已接受复位时为真。 */
 bool update_reset_pending(void);
+/** @brief 判断参数写入是否与 OTA 提交或试运行冲突。 @return 正在切换应用时为真。 */
+bool update_parameters_blocked(void);
 /** @brief 应用采样和无线初始化后确认本次试运行。 @return 已确认或无需确认时为真。 */
 bool update_confirm(void);
 /** @brief 上电安装已提交镜像，未确认的试运行在下次复位时回退。 @return 可以跳转到应用时为真。 */

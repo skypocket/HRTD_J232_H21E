@@ -16,6 +16,9 @@ enum {
     J232_ECHO        = 0x44, /**< 台架回环，1 至 128 字节，不改变任务归属。 */
     J232_MONITOR     = 0x45, /**< 只读设备状态与五路抽样。 */
     J232_MONITOR_LEN = 128,
+    J232_GET         = 0x46, /**< 读取本相采集参数。 */
+    J232_SET         = 0x47, /**< 校验并应用整组参数。 */
+    J232_SETTINGS_BYTES = 64,
     J232_BEGIN       = 0x48,
     J232_WRITE       = 0x49,
     J232_SEAL        = 0x4a,
@@ -36,6 +39,6 @@ enum {
 /** @brief 判断连接单播业务是否走逐块应答路径。 @param[in] op 业务操作码。 @return 仅接受已定义的请求。 */
 static inline int j232_transfer_request(uint8_t op)
 {
-    return (op >= J232_OFFER && op <= J232_MONITOR) || (op >= J232_BEGIN && op <= J232_INFO);
+    return (op >= J232_OFFER && op <= J232_SET) || (op >= J232_BEGIN && op <= J232_INFO);
 }
 #endif

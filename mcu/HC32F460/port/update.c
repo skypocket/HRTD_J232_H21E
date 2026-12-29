@@ -134,6 +134,10 @@ bool update_confirm(void)
 /** @brief 复位请求仅在提交标志落盘后生效。 @return 已提交时为真。 */
 bool update_reset_pending(void)
 { return s_reset; }
+bool update_parameters_blocked(void)
+{
+    return s_reset || trial();
+}
 
 /** @brief 维护任务逐块接收镜像。 @param[in] op 操作码。 @param[in] p 请求正文。
  * @param[in] length 字节数。 @param[out] reply 返回下一偏移或状态。 @param[out] size 返回长度。 @return 协议状态。 */
@@ -194,7 +198,15 @@ uint8_t update_command(uint8_t op, const uint8_t *p, size_t length, uint8_t *rep
     return J232_OK;
 }
 #else
-/** @brief 直烧版无引导器，禁止写 Flash。 @param[in] op 请求。 @param[in] p 正文。 @param[in] length 长度。 @param[out] reply 不改写。 @param[out] size 不改写。 @return 不支持。 */
+bool update_parameters_blocked(void)
+{
+    return false;
+}
+bool update_reset_pending(void)
+{
+    return false;
+}
+/** @brief 直烧版无引导器，禁止 OTA 擦写。 @param[in] op 请求。 @param[in] p 正文。 @param[in] length 长度。 @param[out] reply 不改写。 @param[out] size 不改写。 @return 不支持。 */
 uint8_t update_command(uint8_t op, const uint8_t *p, size_t length, uint8_t *reply, uint16_t *size)
 {
     (void)op;

@@ -13,6 +13,7 @@
 #include "j232_transfer.h"
 #ifdef HC32F460
 #include "transfer.h"
+#include "settings.h"
 #include "hrtd_j232_version.h"
 #include "update.h"
 #endif
@@ -468,13 +469,19 @@ static void radio_init_device(void)
 
 #if CONFIG_TEST_WIRED_PPS
 /**
- * @brief 每 10 秒在已锁定的本机固定上行槽安排一条 STATUS。
+ * @brief 按配置间隔在已锁定的本机固定上行槽安排一条 STATUS。
  * @param[in] now_us 当前 TIM2 微秒，与 PPS 捕获和发送窗口共用时基。
  * @note 使用低优先级数据队列。台架未接入参数版本、健康标志和业务待办计数时，字段保留为零。
  */
 static void service_periodic_status(uint64_t now_us)
 {
-    static uint64_t next_report_us; /**< 上次入队后的下一个周期到期时刻。 */
+    static uint64_t last_report_us;
+#ifdef HC32F460
+    const uint64_t interval = setting(CFG_INTERVAL) * 60000000ULL;
+#else
+    const uint64_t interval = 10000000U;
+#endif
+    const uint64_t next_report_us = last_report_us ? last_report_us + interval : 0U; /**< 上次入队后的下一个周期到期时刻。 */
     if (!s_wired_slots.time_valid || !hd21e_f407_link_up() || now_us < next_report_us) {
         return;
     }
@@ -500,7 +507,7 @@ static void service_periodic_status(uint64_t now_us)
     if (business_message_encode(0x11U, sequence, sequence, body, (uint16_t)sizeof(body),
                                 frame, sizeof(frame), &length) &&
         radio_io_tx_meta(&s_io, frame, length, IO_CLASS_DATA, &due, &meta, &token) == OK) {
-        next_report_us = now_us + 10000000U;
+        last_report_us = now_us;
     }
 }
 
@@ -617,7 +624,7 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
 {
     const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ, .monitor = monitor_snapshot,
         .slow_phase = sampling_slow_phase(s_bench_record.event_tick),
-        .pending = now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U};
+        .pending = s_bench_record.event_tick && now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U};
     uint8_t body[160]                   = {0};
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
@@ -776,6 +783,9 @@ void acq_app_init(void)
     s_led_update_ms = acq_board_now_ms();
     status_led_init(&s_status_led, s_led_update_ms);
     acq_board_led(true);
+#ifdef HC32F460
+    settings_init();
+#endif
     sampling_init();
     radio_init_device();
     business_init();

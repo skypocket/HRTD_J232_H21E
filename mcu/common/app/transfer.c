@@ -3,6 +3,7 @@
 #include "j232_endian.h"
 #include "sampling.h"
 #include "update.h"
+#include "settings.h"
 #include <string.h>
 
 /** @brief 返回纯样本字节数。 @param[in] aux 是否包含同次四路录波。 @return 主通道在前，四路交织在后。 */
@@ -19,6 +20,12 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
     const bench_record_t *w = src->wave;
     const uint8_t *p        = m->body;
     if (s->id != 0U && now >= s->expiry) *s = (transfer_t){0};
+    if (m->opcode == J232_GET || m->opcode == J232_SET) {
+        if (s->id || (m->opcode == J232_SET && (src->pending || w->state == BENCH_RECORD_PENDING || update_parameters_blocked()))) return J232_BUSY;
+        const uint8_t status = settings_command((uint8_t)m->opcode, p, m->length, dst);
+        if (status == J232_OK) *n = J232_SETTINGS_BYTES;
+        return status;
+    }
     if (m->opcode == J232_MONITOR) {
         if (m->length != 0U) return J232_INVALID;
         if (s->id != 0U) return J232_BUSY;

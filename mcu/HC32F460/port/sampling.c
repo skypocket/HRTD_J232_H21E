@@ -1,7 +1,7 @@
 /** @file sampling.c @brief HC32 定时采样、PPS/故障锁存和录波环。 */
 #include "main.h"
 #include "sampling.h"
-#include "slow_wave.h"
+#include "aux_trigger.h"
 #include "device/os.h"
 #include "hc32_ll.h"
 
@@ -139,6 +139,31 @@ static bool arm_aux(void)
            DMA_LlpInit(CM_DMA2, DMA_CH0, &llp) == LL_OK && DMA_ChCmd(CM_DMA2, DMA_CH0, ENABLE) == LL_OK;
 }
 
+/** @brief 可选软件触发。使用原速样本时标，PB0 在临界区前到达时保留硬件事件。
+ * @param[in] first 首个待处理帧。 @param[in] end 已完成帧的后一位置。 */
+static void check_aux_trigger(uint64_t first, uint64_t end)
+{
+    const uint32_t mask = setting(CFG_TRIGGER);
+    if (!mask || first < (AUX_PRE + SLOW_FIRST) * SLOW_DIV || end <= first || end - first > 128U) return;
+    sampling_state_t state = {0};
+    sampling_get_state(&state);
+    const uint64_t dead = (uint64_t)setting(CFG_DEAD) * SAMPLING_TICK_HZ;
+    const uint64_t hold = dead < SAMPLING_TICK_HZ / 4U ? SAMPLING_TICK_HZ / 4U : dead;
+    for (uint64_t i = first; i < end; ++i) {
+        const uint64_t tick = s_aux_start + (i + 1U) * AUX_TICKS;
+        if (state.fault_count && tick < state.fault_tick + hold) continue;
+        if (!((mask & 1U) && aux_trip(s_aux, (uint32_t)i, 2U, setting(CFG_VOLT_STEP), setting(CFG_VOLT_PP))) &&
+            !((mask & 2U) && aux_trip(s_aux, (uint32_t)i, 1U, setting(CFG_CURR_STEP), setting(CFG_CURR_PP)))) continue;
+        const uint32_t key = os_lock();
+        if (state.fault_count == s_state.fault_count) {
+            s_state.fault_tick = tick;
+            ++s_state.fault_count;
+        }
+        os_unlock(key);
+        break;
+    }
+}
+
 /** @brief 以故障硬件时间定位 ADC2 帧。主循环等后窗齐全，再核对 DMA 游标，拒绝跨圈和跨纪元数据。
  * @param[in] now 当前计数，单位为 16 MHz tick。 */
 static void capture_aux(uint64_t now)
@@ -149,6 +174,7 @@ static void capture_aux(uint64_t now)
     const uint32_t cursor = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
     const uint32_t lag = (uint32_t)(expected + 1U - cursor) & (AUX_RING - 1U);
     if (expected != s_aux_polled && expected > 1U && cursor <= AUX_RING && lag <= 2U) {
+        if (s_aux_polled) check_aux_trigger(s_aux_polled - 1U, expected - 1U);
         s_aux_polled = expected;
         slow_push(&s_slow, s_aux, expected - 1U);
     }

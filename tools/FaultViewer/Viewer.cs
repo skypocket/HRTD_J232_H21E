@@ -93,7 +93,7 @@ internal sealed class Plot : Panel
         bool main = Channel == 0;
         int n = main ? Data.Count : Data.AuxCount, pre = main ? Data.Pre : Data.AuxPre;
         double hz = Data.Hz(Channel);
-        double trigger=pre-Data.PhaseMs(Channel)*hz/1000;
+        double trigger = pre - Data.PhaseMs(Channel) * hz / 1000;
         viewCount = 0;
         if (n < 2)
         {
@@ -129,7 +129,7 @@ internal sealed class Plot : Panel
             {
                 int x = x0 + w * i / 8;
                 g.DrawLine(grid, x, y0, x, y0 + h);
-                g.DrawString(Data.RelativeMs(Channel,first+(shown-1)*i/8.0).ToString("0.###"), Font,
+                g.DrawString(Data.RelativeMs(Channel, first + (shown - 1) * i / 8.0).ToString("0.###"), Font,
                              Brushes.SlateGray, x - 18, y0 + h + 7);
             }
             g.DrawString("ms", Font, Brushes.SlateGray, 14, y0 + h + 7);
@@ -155,8 +155,8 @@ internal sealed class Plot : Panel
                 int idx = Math.Min(shown - 1, (int)Math.Round((cursor - x0) / step));
                 g.DrawLine(Pens.SlateGray, cursor, y0, cursor, y0 + h);
                 g.FillEllipse(Brushes.Teal, pts[idx].X - 4, pts[idx].Y - 4, 8, 8);
-                var txt =
-                    string.Format("{0:F5} ms   {1}", Data.RelativeMs(Channel,first+idx), Data.Read(Channel, first + idx));
+                var txt = string.Format("{0:F5} ms   {1}", Data.RelativeMs(Channel, first + idx),
+                                        Data.Read(Channel, first + idx));
                 g.DrawString(txt, Font, Brushes.Teal, Width - 230, 16);
             }
         }
@@ -409,15 +409,17 @@ internal sealed partial class Viewer : Form
                 {
                     return TestDevice(args);
                 }
-                if (args.Length == 2 && Array.IndexOf(new[] { "--preview", "--live", "--fft", "--console", "--history",
-                                                              "--stress", "--small", "--compact" },
-                                                      args[0]) >= 0)
+                if (args.Length == 2 &&
+                    Array.IndexOf(new[] { "--preview", "--live", "--fft", "--console", "--history", "--stress",
+                                          "--small", "--compact", "--settings", "--paramsmall" },
+                                  args[0]) >= 0)
                 {
                     Application.EnableVisualStyles();
                     using (var ui = new Viewer())
                     {
                         ui.previewing = true;
-                        if (args[0] == "--small" || args[0] == "--compact") ui.Size = ui.MinimumSize;
+                        if (args[0] == "--paramsmall" || args[0] == "--small" || args[0] == "--compact")
+                            ui.Size = ui.MinimumSize;
                         ui.ShowInTaskbar = false;
                         ui.StartPosition = FormStartPosition.Manual;
                         ui.Location = new Point(-4000, -4000);

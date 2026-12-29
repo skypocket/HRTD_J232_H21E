@@ -17,11 +17,12 @@ internal sealed partial class Viewer
         copy.Export(file + ".csv");
         if (File.ReadAllLines(file + ".csv").Length != 1 + wave.Count + 4 * wave.AuxCount)
             throw new Exception("CSV 行数");
-        if(copy.Hz(2)!=12800||copy.Hz(3)!=1600||copy.Hz(4)!=1600||copy.PhaseTicks!=4375||
-            copy.RelativeMs(4,128)!=0.2734375||copy.RelativeMs(2,128)!=0.0390625)throw new Exception("分速时间轴");
-        var old=new Wave(Codec.Bytes(wave.Header,0,36));
-        Archive.Save(old,file+".legacy");
-        if(Archive.Load(file+".legacy").Hz(4)!=12800)throw new Exception("旧录波采样率");
+        if (copy.Hz(2) != 12800 || copy.Hz(3) != 1600 || copy.Hz(4) != 1600 || copy.PhaseTicks != 4375 ||
+            copy.RelativeMs(4, 128) != 0.2734375 || copy.RelativeMs(2, 128) != 0.0390625)
+            throw new Exception("分速时间轴");
+        var old = new Wave(Codec.Bytes(wave.Header, 0, 36));
+        Archive.Save(old, file + ".legacy");
+        if (Archive.Load(file + ".legacy").Hz(4) != 12800) throw new Exception("旧录波采样率");
         var data = File.ReadAllBytes(file);
         data[40] ^= 1;
         File.WriteAllBytes(file, data);
@@ -166,11 +167,28 @@ internal sealed partial class Viewer
                 Snapshot snapshot = null;
                 Bench.Monitor(w, log.Folder, CancellationToken.None, 250, false, (data, when) => snapshot = data);
                 var monitorCsv = Directory.GetFiles(log.Folder, "monitor_*.csv")[0];
-                if (!File.ReadAllLines(monitorCsv)[1].EndsWith(",2000,2001,2002,2003,2004")) return 10;
+                if (!File.ReadAllLines(monitorCsv) [1].EndsWith(",2000,2001,2002,2003,2004")) return 10;
                 if (!snapshot.Valid || snapshot.Frames != 123456 || snapshot.Values[4] != 2004 ||
                     snapshot.MainHz != 1000000 || snapshot.AuxHz != 12800 || snapshot.Mcu != "MCU-test" ||
                     snapshot.Server != "SLE-test")
                     return 6;
+                var before = Parameters.Read(w);
+                var values = (uint[])before.Values.Clone();
+                values[0] = 15;
+                values[12] = 3;
+                var changed = before.Apply(w, values, 0);
+                if (changed.Values[0] != 15 || changed.Values[12] != 3 || (changed.Flags & 1) != 0) return 11;
+                try
+                {
+                    before.Apply(w, before.Values, 0);
+                    return 12;
+                }
+                catch (InvalidDataException)
+                {
+                }
+                var stored = changed.Apply(w, values, 1);
+                if (stored.Apply(w, values, 1).Revision != stored.Revision) return 13;
+                if (stored.Apply(w, values, 3).Values[0] != 10) return 14;
                 string mismatch = "";
                 if (w.Echo(new byte[] { 42 }, 1, (i, t) => mismatch = t) != 0 || !mismatch.Contains("首个差异偏移 0"))
                     return 5;

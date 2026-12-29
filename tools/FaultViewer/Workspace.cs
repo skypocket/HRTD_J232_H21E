@@ -160,7 +160,7 @@ internal sealed partial class Viewer
         ForeColor = Ink;
         var shell = Split(164);
         Controls.Add(shell);
-        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 0, 46);
+        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 52, 0, 46);
         rail.Margin = Padding.Empty;
         rail.BackColor = Navy;
         var brand = Line();
@@ -173,8 +173,8 @@ internal sealed partial class Viewer
         subtitle.ForeColor = Color.FromArgb(118, 205, 199);
         rail.Controls.Add(subtitle);
         var host = new Panel { Dock = DockStyle.Fill, Margin = new Padding(2, 5, 2, 0) };
-        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录" };
-        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab };
+        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录", "参数设置" };
+        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab, settingsTab };
         for (int i = 0; i < pages.Length; i++)
         {
             int icon = i;
@@ -220,6 +220,16 @@ internal sealed partial class Viewer
                     if (icon == 3)
                         g.DrawLines(p, new[] { new Point(0, 10), new Point(4, 10), new Point(7, 0), new Point(11, 18),
                                                new Point(14, 10), new Point(19, 10) });
+                    if (icon == 5)
+                    {
+                        for (int j = 0; j < 3; j++)
+                        {
+                            int x = j == 1 ? 12 : 4;
+                            g.DrawLine(p, 0, 3 + j * 6, x - 2, 3 + j * 6);
+                            g.DrawLine(p, x + 2, 3 + j * 6, 18, 3 + j * 6);
+                            g.DrawEllipse(p, x - 2, 1 + j * 6, 4, 4);
+                        }
+                    }
                     if (icon == 4)
                     {
                         g.DrawEllipse(p, 0, 0, 18, 18);
@@ -258,6 +268,7 @@ internal sealed partial class Viewer
         SetupLive();
         SetupStress();
         SetupHistory();
+        SetupSettings();
         Navigate(liveTab);
     }
     void SetupLive()
@@ -296,11 +307,11 @@ internal sealed partial class Viewer
     {
         stamp.Text = when;
         device.Text = string.Format("{0} 相    ·    SLE {1}    ·    PPS {2}    ·    运行 {3:N0} s    ·    ADC1   " +
-                                    "{4:N0} S/s    ·    ADC2   {5:N0} S/s    ·    故障 {6}",
+                                        "{4:N0} S/s    ·    ADC2   {5:N0} S/s    ·    故障 {6}",
                                     (char)('A' + x.Node - 1), (x.Flags & 1) > 0 ? "已连接" : "未连接",
                                     (x.Flags & 2) > 0 ? "已锁定" : "未锁定", x.Seconds, x.MainHz, x.AuxHz, x.Faults);
         counters.Text = string.Format("纪元 {0}    已采 {1:N0} 帧    重启 {2}（原因 {3}）    捕获丢失 {4}    PPS {5} " +
-                                      "   发送错误 {6}    接收溢出 {7}    协议错误 {8}",
+                                          "   发送错误 {6}    接收溢出 {7}    协议错误 {8}",
                                       x.Epoch, x.Frames, x.Restarts, x.Reason, x.Lost, x.Pps, x.TxErrors, x.Overruns,
                                       x.ProtocolErrors);
         versions.Text = "MCU   " + x.Mcu + "       H21E Server   " + (x.Server == "" ? "未上报" : x.Server) +
@@ -337,19 +348,20 @@ internal sealed partial class Viewer
     {
         int gap = (int)period.Value;
         ResetLive("正在查询");
-        Action<Snapshot, DateTime> render = (snap, when) => Invoke((Action)(() =>
-        {
-            if (snap == null)
-            {
-                stamp.Text = "本轮超时   ·   等待重试";
-                device.Text = "无应答，下方计数来自上一次有效查询。";
-                adc.Caption = "本轮超时";
-                adc.Push(-1, -1, -1, -1, -1);
-                return;
-            }
-            ShowSnapshot(snap, "更新于   " + when.ToString("HH:mm:ss.fff"));
-            status.Text = continuous ? "监测中，点击顶部“取消”结束。" : "已读取设备状态";
-        }));
+        Action<Snapshot, DateTime> render = (snap, when) =>
+            Invoke((Action)(() =>
+                            {
+                                if (snap == null)
+                                {
+                                    stamp.Text = "本轮超时   ·   等待重试";
+                                    device.Text = "无应答，下方计数来自上一次有效查询。";
+                                    adc.Caption = "本轮超时";
+                                    adc.Push(-1, -1, -1, -1, -1);
+                                    return;
+                                }
+                                ShowSnapshot(snap, "更新于   " + when.ToString("HH:mm:ss.fff"));
+                                status.Text = continuous ? "监测中，点击顶部“取消”结束。" : "已读取设备状态";
+                            }));
         await Run(null, job: (link, dir, token) => Bench.Monitor(link, dir, token, gap, continuous, render),
                   title: continuous ? "连续监测" : "设备查询");
     }
@@ -407,20 +419,21 @@ internal sealed partial class Viewer
             Action<Wire, string, CancellationToken> test = (wire, dir, token) =>
             {
                 recent = dir;
-                Bench.Run(wire, plan, dir, token, (i, t, v) => Invoke((Action)(() =>
-                {
-                    progress.Value = i;
-                    report.Text = t;
-                    if (!double.IsNaN(v))
-                    {
-                        latency.Push(v);
-                        status.Text = "正在测试    " + plan.Description;
-                        return;
-                    }
-                    status.Text = t.Split('\r')[0];
-                    log.Note(t);
-                    folderButton.Enabled = dir != null;
-                })));
+                Bench.Run(wire, plan, dir, token,
+                          (i, t, v) => Invoke((Action)(() =>
+                                                       {
+                                                           progress.Value = i;
+                                                           report.Text = t;
+                                                           if (!double.IsNaN(v))
+                                                           {
+                                                               latency.Push(v);
+                                                               status.Text = "正在测试    " + plan.Description;
+                                                               return;
+                                                           }
+                                                           status.Text = t.Split('\r')[0];
+                                                           log.Note(t);
+                                                           folderButton.Enabled = dir != null;
+                                                       })));
             };
             await Run(null, job: test, title: "压力测试", reportsOnly: reportsOnly);
         };
@@ -455,6 +468,14 @@ internal sealed partial class Viewer
             catalog = Catalog.Scan(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "checks", "catalog"));
             FilterRows();
             historyCount.Text = "离线示例   ·   " + historyCount.Text;
+            return;
+        }
+        if (arg == "--settings" || arg == "--paramsmall")
+        {
+            Navigate(settingsTab);
+            ShowSettings(
+                new Parameters(Wire.Words(1, 3, 3, 10, 1000000, 100, 26000000, 0, 270, 130, 15, 20, 20, 80, 80, 0)),
+                "离线示例");
             return;
         }
         if (arg == "--stress")

@@ -67,7 +67,7 @@ internal sealed class BenchStats
         if (Ok == 0) return result + "\r\n尚无成功样本";
         return result + string.Format(inv,
                                       "\r\n往返时间（ms）    最小 {0:F2}    平均 {1:F2}    P50 {2:F1}    P95 {3:F1}  " +
-                                      "  P99 {4:F1}    最大 {5:F2}\r\n经过 {6:F1} s    有效回传 {7:F1} B/s",
+                                          "  P99 {4:F1}    最大 {5:F2}\r\n经过 {6:F1} s    有效回传 {7:F1} B/s",
                                       Min, Sum / Ok, Percentile(50), Percentile(95), Percentile(99), Max, Seconds,
                                       Ok * (double)size / Math.Max(Seconds, 0.001));
     }
@@ -102,8 +102,9 @@ internal static class Bench
                 var when = DateTime.Now;
                 if (file != null)
                     file.WriteLine(string.Join(",", when.ToString("yyyy-MM-dd HH:mm:ss.fff"), snap.Node, snap.Flags,
-                        snap.Epoch, snap.Frames, snap.Restarts, snap.Lost, snap.Faults, snap.Pps, snap.TxErrors,
-                        snap.Overruns, snap.ProtocolErrors, snap.Valid ? string.Join(",", snap.Values) : ",,,,"));
+                                               snap.Epoch, snap.Frames, snap.Restarts, snap.Lost, snap.Faults, snap.Pps,
+                                               snap.TxErrors, snap.Overruns, snap.ProtocolErrors,
+                                               snap.Valid ? string.Join(",", snap.Values) : ",,,,"));
                 render(snap, when);
                 if (!continuous) break;
             } while (!token.WaitHandle.WaitOne(gap));

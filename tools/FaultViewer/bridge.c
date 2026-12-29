@@ -3,6 +3,7 @@
 #include "server.h"
 #include "transfer.h"
 #include "update.h"
+#include "settings.h"
 #include "j232_endian.h"
 #include <assert.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@ static uint32_t s_now = 100U;
 static uint32_t s_seq;
 static uint32_t s_interrupt;
 static int s_mode;
+static uint32_t s_fail_word;
 
 /** @brief 提供已知相别、计数和五路原码以核对上位机解析。 @param[out] out 诊断区。 */
 static void mock_monitor(uint8_t *out)
@@ -41,7 +43,7 @@ static void mock_monitor(uint8_t *out)
 /** @brief 模拟扇区擦除和指定地址的中断。 @param[in] address 扇区地址。 @return 模拟操作成功。 */
 bool test_erase(uint32_t address)
 {
-    assert(address >= FW_APP && address <= FW_META && !(address % FW_SECTOR));
+    assert(address >= FW_APP && address <= 0x6c000U && !(address % FW_SECTOR));
     if (s_interrupt && address == s_interrupt) {
         s_interrupt = 0U;
         return false;
@@ -52,7 +54,8 @@ bool test_erase(uint32_t address)
 /** @brief 检查地址和擦除状态。 @param[in] address 对齐地址。 @param[in] value 新数据。 @return 模拟写入成功。 */
 bool test_write(uint32_t address, uint32_t value)
 {
-    assert(address >= FW_APP && address < FW_META + FW_SECTOR && j232_read_le32(test_flash + address) == UINT32_MAX);
+    assert(address >= FW_APP && address < 0x6e000U && j232_read_le32(test_flash + address) == UINT32_MAX);
+    if (address == s_fail_word) return false;
     j232_write_le32(test_flash + address, value);
     return true;
 }
@@ -95,6 +98,8 @@ static void branch_tests(void)
     m.opcode = J232_GRANT;
     j232_write_le32(p + 8, 19456);
     assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 1 && reply[0] == 0);
+    m.opcode = J232_SET;
+    assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_ECHO;
     assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_READ;
@@ -179,6 +184,41 @@ static void exchange(void)
     putchar('\n');
     fflush(stdout);
 }
+/** @brief 验证整组拒绝、提交中断和 CRC 损坏后的参数回退。 */
+static void settings_tests(void)
+{
+    uint8_t buf[J232_SETTINGS_BYTES] = {0};
+    assert(settings_command(J232_GET, NULL, 0, buf) == J232_OK);
+    assert(setting(CFG_TRIGGER) == 0U && setting(CFG_DEAD) == 10U);
+    j232_write_le32(buf + 8, 1U);
+    j232_write_le32(buf + 12 + 4 * CFG_LOW, 300U);
+    assert(settings_command(J232_SET, buf, sizeof(buf), buf) == J232_INVALID);
+    assert(setting(CFG_LOW) == 130U);
+    j232_write_le32(buf + 12 + 4 * CFG_LOW, 130U);
+    assert(settings_command(J232_SET, buf, 63U, buf) == J232_INVALID);
+    j232_write_le32(buf + 12, 7U);
+    assert(settings_command(J232_SET, buf, sizeof(buf), buf) == J232_OK);
+    settings_init();
+    assert(setting(CFG_DEAD) == 7U);
+    j232_write_le32(buf + 12, 8U);
+    s_fail_word = 0x6c000U + 64U;
+    assert(settings_command(J232_SET, buf, sizeof(buf), buf) == J232_IO);
+    s_fail_word = 0U;
+    settings_init();
+    assert(setting(CFG_DEAD) == 7U);
+    assert(settings_command(J232_SET, buf, sizeof(buf), buf) == J232_OK);
+    settings_init();
+    assert(setting(CFG_DEAD) == 8U);
+    test_flash[0x6c000U + 8U] ^= 1U;
+    settings_init();
+    assert(setting(CFG_DEAD) == 7U);
+    assert(settings_command(J232_GET, NULL, 0, buf) == J232_OK);
+    j232_write_le32(buf + 8, 3U);
+    assert(settings_command(J232_SET, buf, sizeof(buf), buf) == J232_OK);
+    settings_init();
+    assert(setting(CFG_DEAD) == 10U);
+}
+
 /** @brief 使用标准输入输出与上位机测试进程交互，不接触串口。 @return 所有断言通过时为零。 */
 int main(void)
 {
@@ -192,6 +232,8 @@ int main(void)
     s_wave.consumed_fault = 23U;
     for (size_t i = 0; i < BENCH_RECORD_FRAMES; ++i) s_wave.samples[i] = (uint16_t)(i % 4096U);
     for (size_t i = 0; i < 2048; ++i) s_aux[i] = (uint16_t)i;
+    settings_init();
+    settings_tests();
     branch_tests();
     assert(hd21e_client_init(&s_client, NULL) == OK && hd21e_client_start(&s_client) == OK);
     const h21e_sender_t sender = {.submit = down, .max_value = 80};

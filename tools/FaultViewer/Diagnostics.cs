@@ -58,12 +58,13 @@ internal static class Codec
         { 0x96, "COMPACT_RX" }, { 0x97, "PPS_RESULT" }, { 0x98, "RADIO_INFO" }, { 0x99, "SCAN_DIAG" }
     };
     static readonly Dictionary<int, string> ops =
-        new Dictionary<int, string> { { 0x01, "ACK" },           { 0x10, "FAULT" },        { 0x11, "STATUS" },
-                                      { 0x23, "VERSION_GET" },   { 0x24, "VERSION_INFO" }, { 0x40, "OFFER 查询录波" },
-                                      { 0x41, "GRANT 授权" },    { 0x42, "READ 读块" },    { 0x43, "CLOSE 关闭" },
-                                      { 0x44, "ECHO 回环" },     { 0x45, "MONITOR 诊断" }, { 0x48, "BEGIN 开始升级" },
-                                      { 0x49, "WRITE 写块" },    { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" },
-                                      { 0x4c, "INFO 升级状态" }, { 0x70, "PPS_ARM" } };
+        new Dictionary<int, string> { { 0x01, "ACK" },          { 0x10, "FAULT" },          { 0x11, "STATUS" },
+                                      { 0x23, "VERSION_GET" },  { 0x24, "VERSION_INFO" },   { 0x40, "OFFER 查询录波" },
+                                      { 0x41, "GRANT 授权" },   { 0x42, "READ 读块" },      { 0x43, "CLOSE 关闭" },
+                                      { 0x44, "ECHO 回环" },    { 0x45, "MONITOR 诊断" },   { 0x46, "GET 读取参数" },
+                                      { 0x47, "SET 设置参数" }, { 0x48, "BEGIN 开始升级" }, { 0x49, "WRITE 写块" },
+                                      { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" }, { 0x4c, "INFO 升级状态" },
+                                      { 0x70, "PPS_ARM" } };
     internal static bool Known(byte type) { return types.ContainsKey(type); }
     internal static string Decode(byte[] a, out bool bad)
     {
@@ -120,6 +121,13 @@ internal static class Codec
             s.AppendFormat("\r\n结果={0} {1}", code, code < Errors.Length ? Errors[code] : "未知");
             if (code != 0) return s.ToString();
         }
+        if ((op == 0x46 || op == 0x47) && n == 64)
+        {
+            s.AppendFormat("\r\n格式={0}   修订号={1}   {2}={3}", Wire.U(a, k), Wire.U(a, k + 4),
+                           resp ? "标志" : "动作", Wire.U(a, k + 8));
+            for (int j = 0; j < Parameters.Keys.Length; j++)
+                s.Append((j % 4 == 0 ? "\r\n" : "   ") + Parameters.Keys[j] + "=" + Wire.U(a, k + 12 + 4 * j));
+        }
         if (op == 0x45 && resp && n == 128)
             s.AppendFormat(
                 "\r\n版本={0}   节点={1}   标志={2:X2}   采样帧={3}   重启={4}   捕获丢失={5}   故障={6}   PPS={7}",
@@ -130,12 +138,14 @@ internal static class Codec
             s.AppendFormat("   记录={0}   ADC1={1} Hz × {2}   ADC2={3} Hz × {4}   tick={5}", Wire.U(a, k),
                            Wire.U(a, k + 4), Wire.U(a, k + 8), Wire.U(a, k + 16), Wire.U(a, k + 20),
                            BitConverter.ToUInt64(a, k + 28));
-        if(op==0x40&&resp&&n==44)s.AppendFormat("   电场与工频={0} Hz   首点延迟={1} tick",Wire.U(a,k+36),Wire.U(a,k+40));
+        if (op == 0x40 && resp && n == 44)
+            s.AppendFormat("   电场与工频={0} Hz   首点延迟={1} tick", Wire.U(a, k + 36), Wire.U(a, k + 40));
         if ((op == 0x41 || op == 0x42) && n >= 12)
             s.AppendFormat("   任务={0}   记录={1}   {2}={3}   数据={4} B", Wire.U(a, k), Wire.U(a, k + 4),
                            op == 0x41 ? "总长" : "偏移", Wire.U(a, k + 8), n - 12);
         if (type == 0x10) s.Append("   窗口=" + Wire.U(a, 8));
-        if (!resp && op >= 0x43 && op <= 0x4b && op != 0x44 && n >= 4) s.Append("   任务=" + Wire.U(a, k));
+        if (!resp && op >= 0x43 && op <= 0x4b && (op == 0x43 || op >= 0x48) && n >= 4)
+            s.Append("   任务=" + Wire.U(a, k));
         if (op == 0x48 && !resp && n == 16)
             s.AppendFormat("   型号={0:X8}   长度={1}   CRC32={2:X8}", Wire.U(a, k + 4), Wire.U(a, k + 8),
                            Wire.U(a, k + 12));
@@ -392,9 +402,9 @@ internal static class Archive
 {
     internal static void Save(Wave wave, string path)
     {
-        int offset=4+wave.Header.Length;
+        int offset = 4 + wave.Header.Length;
         byte[] data = new byte[offset + wave.Samples.Length];
-        Encoding.ASCII.GetBytes(offset==40?"J23W":"J23D").CopyTo(data, 0);
+        Encoding.ASCII.GetBytes(offset == 40 ? "J23W" : "J23D").CopyTo(data, 0);
         wave.Header.CopyTo(data, 4);
         wave.Samples.CopyTo(data, offset);
         using (var f = new BinaryWriter(File.Create(path)))
@@ -407,13 +417,13 @@ internal static class Archive
     {
         if (new FileInfo(path).Length > 655412) throw new InvalidDataException("录波文件过大");
         byte[] a = File.ReadAllBytes(path);
-        string tag=a.Length>=4?Encoding.ASCII.GetString(a,0,4):"";
-        int offset=tag=="J23W"?40:48;
-        if (a.Length < offset+4 || (tag!="J23W"&&tag!="J23D") ||
+        string tag = a.Length >= 4 ? Encoding.ASCII.GetString(a, 0, 4) : "";
+        int offset = tag == "J23W" ? 40 : 48;
+        if (a.Length < offset + 4 || (tag != "J23W" && tag != "J23D") ||
             Wire.U(a, a.Length - 4) != Wire.Crc(a, a.Length - 4, 0x82f63b78))
             throw new InvalidDataException("录波文件格式或 CRC32C 校验错误");
-        var wave = new Wave(Codec.Bytes(a, 4, offset-4));
-        if (wave.Samples.Length + offset+4 != a.Length) throw new InvalidDataException("录波长度不符");
+        var wave = new Wave(Codec.Bytes(a, 4, offset - 4));
+        if (wave.Samples.Length + offset + 4 != a.Length) throw new InvalidDataException("录波长度不符");
         Array.Copy(a, offset, wave.Samples, 0, wave.Samples.Length);
         return wave;
     }

@@ -12,17 +12,18 @@ namespace J232
 internal sealed class Wave
 {
     public readonly uint Id, Rate, AuxRate, SlowRate, PhaseTicks;
-    public uint Hz(int ch) {return ch==0?Rate:ch<=2?AuxRate:SlowRate;}
-    public double PhaseMs(int ch){return ch==0?0:(ch<=2?PhaseTicks%1250U:PhaseTicks)/16000.0;}
-    public double RelativeMs(int ch,double index){
-        return (index-(ch==0?Pre:AuxPre))*1000.0/Hz(ch)+PhaseMs(ch);
+    public uint Hz(int ch) { return ch == 0 ? Rate : ch <= 2 ? AuxRate : SlowRate; }
+    public double PhaseMs(int ch) { return ch == 0 ? 0 : (ch <= 2 ? PhaseTicks % 1250U : PhaseTicks) / 16000.0; }
+    public double RelativeMs(int ch, double index)
+    {
+        return (index - (ch == 0 ? Pre : AuxPre)) * 1000.0 / Hz(ch) + PhaseMs(ch);
     }
     public readonly ulong Tick;
     public readonly int Count, Pre, AuxCount, AuxPre;
     public readonly byte[] Header, Samples;
     public Wave(byte[] header)
     {
-        if (header.Length != 36 && header.Length!=44) throw new InvalidDataException("故障描述长度错误");
+        if (header.Length != 36 && header.Length != 44) throw new InvalidDataException("故障描述长度错误");
         Header = header;
         Id = Wire.U(header, 0);
         Rate = Wire.U(header, 4);
@@ -32,9 +33,10 @@ internal sealed class Wave
         AuxCount = (int)Wire.U(header, 20);
         AuxPre = (int)Wire.U(header, 24);
         Tick = BitConverter.ToUInt64(header, 28);
-        SlowRate=header.Length==44?Wire.U(header,36):AuxRate;
-        PhaseTicks=header.Length==44?Wire.U(header,40):0;
-        if(header.Length==44&&(AuxCount!=512||AuxPre!=128||AuxRate!=12800||SlowRate!=1600||PhaseTicks>=10000))
+        SlowRate = header.Length == 44 ? Wire.U(header, 36) : AuxRate;
+        PhaseTicks = header.Length == 44 ? Wire.U(header, 40) : 0;
+        if (header.Length == 44 &&
+            (AuxCount != 512 || AuxPre != 128 || AuxRate != 12800 || SlowRate != 1600 || PhaseTicks >= 10000))
             throw new InvalidDataException("分速录波参数错误");
         if (Rate == 0 || Rate > 2000000 || Count <= 0 || Count > 65536 || Pre < 0 || Pre >= Count || AuxCount < 0 ||
             AuxCount > 65536 ||
@@ -53,20 +55,19 @@ internal sealed class Wave
             f.WriteLine("故障编号,捕获tick,通道,样本序号,相对时间ms,ADC原码");
             for (int ch = 0; ch < 5; ++ch)
                 for (int i = 0; i < (ch == 0 ? Count : AuxCount); ++i)
-                    f.WriteLine(string.Format(
-                        CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4:F6},{5}", Id, Tick, Names[ch], i,
-                        RelativeMs(ch,i), Read(ch, i)));
+                    f.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3},{4:F6},{5}", Id, Tick,
+                                              Names[ch], i, RelativeMs(ch, i), Read(ch, i)));
         }
     }
     public static readonly string[] Names = { "行波电流", "电池电压", "暂态电流", "电场", "工频电流" };
     public static Wave Demo()
     {
-        var w = new Wave(Wire.Words(17, 1000000, 7680, 2560, 12800, 512, 128, 432100, 0,1600,0));
+        var w = new Wave(Wire.Words(17, 1000000, 7680, 2560, 12800, 512, 128, 432100, 0, 1600, 0));
         for (int j = 0; j < w.Samples.Length / 2; ++j)
         {
             int ch = j < w.Count ? 0 : 1 + (j - w.Count) % 4;
             int i = ch == 0 ? j : (j - w.Count) / 4;
-            double t = w.RelativeMs(ch,i);
+            double t = w.RelativeMs(ch, i);
             double v = ch == 1 ? 3000 + 10 * Math.Sin(t) : 2048 + Math.Sin(t * 0.314 + ch) * (ch == 0 ? 40 : 820);
             if (t >= 0 && ch != 1)
                 v += Math.Exp(-t / (ch == 0 ? 0.52 : 6)) * Math.Cos(t * (ch == 0 ? 81 : 3.7)) * (ch == 0 ? 1570 : 720);
@@ -289,7 +290,7 @@ internal sealed class Wire : IDisposable
                 }
                 if (r[1] == 0x91)
                 {
-                    if (U(r, 2) == seq && r[8] != 0 && (op == 0x44 || op == 0x45))
+                    if (U(r, 2) == seq && r[8] != 0 && (op >= 0x44 && op <= 0x47))
                         throw new InvalidDataException("Client 未能提交请求，请检查连接与独占任务。");
                     continue;
                 }
@@ -299,6 +300,7 @@ internal sealed class Wire : IDisposable
                 int code = r[28];
                 if (code != 0)
                 {
+                    if (op == 0x47 && code == 4) throw new InvalidDataException("参数修订号已变化，请重新读取");
                     string[] reasons = Codec.Errors;
                     throw new InvalidDataException(code < reasons.Length ? reasons[code] : "设备拒绝请求 " + code);
                 }

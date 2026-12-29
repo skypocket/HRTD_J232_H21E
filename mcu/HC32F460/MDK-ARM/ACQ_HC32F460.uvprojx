@@ -409,6 +409,11 @@
               <FilePath>..\port\update.c</FilePath>
             </File>
             <File>
+              <FileName>settings.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\port\settings.c</FilePath>
+            </File>
+            <File>
               <FileName>sampling.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\port\sampling.c</FilePath>
@@ -1013,6 +1018,11 @@
               <FileName>update.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\port\update.c</FilePath>
+            </File>
+            <File>
+              <FileName>settings.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\port\settings.c</FilePath>
             </File>
             <File>
               <FileName>sampling.c</FileName>
