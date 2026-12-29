@@ -49,6 +49,8 @@ static firmware_platform_t s_platform; /**< 平台回调上下文。 */
 static EVENT_CB_S s_work_event;        /**< 收发、链路及 WAKE 共同唤醒的 LiteOS 事件。 */
 static volatile bool s_power_ready;    /**< 唤醒源和深睡回调均已安装时才允许撤销否决票。 */
 static volatile bool s_uart_rearm;     /**< 深睡准备回调置位，任务恢复 UART 后清零。 */
+static uint64_t s_boot_due_us;
+static bool s_identity_reported;
 static uint64_t s_sleep_earliest_us;   /**< READY 下降后留给 UART IDLE 回调交付尾部的截止点。 */
 
 #if defined(CONFIG_HRTD_J232_SERVER_PERIODIC_DIAG)
@@ -299,9 +301,7 @@ bool h21e_fw_role_start(void)
         return false;
     }
 
-    if (!server_radio_start()) {
-        return false;
-    }
+    s_boot_due_us = uapi_tcxo_get_us() + 500000U;
     platform_power_start();
 #if defined(CONFIG_HRTD_J232_SERVER_PERIODIC_DIAG)
     s_radio_info_due_us = uapi_tcxo_get_us() + RADIO_INFO_PERIOD_US;
@@ -356,6 +356,22 @@ bool h21e_fw_role_poll(uint32_t now_us, h21e_record_t *report)
     (void)hd21e_server_step(&s_server, now_us, SRV_STEP_BUDGET);
 
     if (hd21e_server_take_report(&s_server, report) == OK) {
+        return true;
+    }
+
+    /* 无线尚未初始化时，允许 MCU 在 BOOT 丢失后重新握手。 */
+    if (!s_server.core.identity.node) {
+        uint64_t now = uapi_tcxo_get_us();
+        if (!s_server.core.awake || now < s_boot_due_us) return false;
+        s_boot_due_us = now + 500000U;
+        h21e_make_boot(report);
+        return true;
+    }
+    if (!s_identity_reported && s_server.core.awake) {
+        h21e_radio_info_t info = {0};
+        server_radio_get_info(&info);
+        h21e_make_radio_info(report, &info);
+        s_identity_reported = true;
         return true;
     }
 

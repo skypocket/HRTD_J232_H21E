@@ -34,6 +34,8 @@ enum {
     H21E_PPS_START        = 0x13, /**< 主控到 Client，预约有线 PPS 输出。 */
     H21E_PPS_STOP         = 0x14, /**< 主控到 Client，停止有线 PPS 输出。 */
     H21E_PPS_STATUS       = 0x15, /**< 主控到 Client，查询有线 PPS 状态。 */
+    H21E_INSTALL          = 0x16, /**< MCU 上电下发安装身份。 */
+    H21E_INSTALLED        = 0x9a, /**< Server 原令牌及完整身份回显。 */
     H21E_DATA_RX          = 0x90,
     H21E_TX_RESULT        = 0x91,
     H21E_LINK_STATE       = 0x92,

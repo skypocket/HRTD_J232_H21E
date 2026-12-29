@@ -158,9 +158,52 @@ static status_t feed_window(hd21e_server_t *server, uint32_t id, uint64_t now_us
     return result;
 }
 
+static unsigned installs;
+static bool accept_id(j232_identity_t id)
+{
+    ++installs;
+    return id.node == 2U && id.group == 65535U && id.device == 301U;
+}
+
+static bool feed_install(h21e_server_t *server, const h21e_record_t *r, h21e_record_t *reply)
+{
+    const h21e_server_tx_t tx = {.install = accept_id};
+    uint8_t bytes[H21E_UART_FRAME_MAX];
+    size_t n = h21e_encode_uart(r, bytes);
+    for (size_t i = 0; i < n; ++i)
+        if (server_receive_uart(server, &tx, bytes[i], reply)) return true;
+    return false;
+}
+
+static void test_install(void)
+{
+    h21e_server_t server = {.awake = true};
+    h21e_record_t r = {.type = H21E_WINDOW_SET, .token = 77U, .length = J232_ID_BYTES};
+    h21e_record_t ack = {0};
+    assert(!feed_install(&server, &r, &ack));
+    r.type = H21E_INSTALL;
+    assert(!feed_install(&server, &r, &ack));
+    const j232_identity_t id = {2U, 65535U, 301U};
+    j232_id_pack(r.payload, id);
+    assert(feed_install(&server, &r, &ack) && feed_install(&server, &r, &ack));
+    assert(ack.type == H21E_INSTALLED && ack.token == 77U && ack.length == J232_ID_BYTES);
+    assert(!memcmp(r.payload, ack.payload, J232_ID_BYTES) && installs == 1U);
+    r.payload[1] = 3U;
+    assert(!feed_install(&server, &r, &ack) && installs == 1U);
+    uint8_t addr[6];
+    for (uint8_t node = 1U; node <= 3U; ++node) {
+        j232_address(addr, (j232_identity_t){node, 4660U, 65535U});
+        assert(addr[1] == 0x34U && addr[2] == 0x12U && addr[5] == node);
+        assert(j232_peer_node(addr, 4660U) == node && !j232_peer_node(addr, 1U));
+    }
+    j232_address(addr, (j232_identity_t){0U, 4660U, 0U});
+    assert(!j232_peer_node(addr, 4660U));
+}
+
 /** @brief 执行 Server 角色主机测试。 @return 全部通过时为零。 */
 int main(void)
 {
+    test_install();
     hd21e_server_t server        = {0};
     const hd21e_server_cfg_t cfg = {
         .ctx        = &s_fake,

@@ -24,7 +24,6 @@
 #include "tcxo.h"
 
 #include <string.h>
-#include <stdio.h>
 
 enum {
     ANNOUNCE_ID   = 1U,
@@ -33,7 +32,8 @@ enum {
     ADV_INTERVAL  = 200U
 };
 
-static const sle_addr_t s_hub = {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_HUB_ADDRESS};
+static sle_addr_t s_hub = {.type = SLE_ADDRESS_TYPE_PUBLIC};
+static j232_identity_t s_identity;
 static server_sdk_peer_t s_peer;             /**< SDK 服务属性和当前连接，任务更新。 */
 static uint16_t s_supported_value;           /**< 经协商和开销扣减后的值长。 */
 static uint32_t s_generation;                /**< 每次接受新的物理连接后递增。 */
@@ -354,8 +354,10 @@ static void on_phy(uint16_t connection, errcode_t status, const sle_set_phy_t *p
  * @brief 把 SDK 服务、连接和被动扫描回调接到统一事件队列。
  * @return SDK 受理时为 true。
  */
-bool server_radio_start(void)
+bool server_radio_start(j232_identity_t identity)
 {
+    s_identity = identity;
+    j232_address(s_hub.addr, (j232_identity_t){0U, identity.group, 0U});
     static sle_dev_manager_callbacks_t s_device = {.sle_enable_cb = on_enabled};
     static sle_announce_seek_callbacks_t s_seek = {
         .announce_enable_cb = on_announce_changed, .announce_disable_cb = on_announce_changed, .announce_terminal_cb = on_announce_terminal, .seek_enable_cb = on_scan_started, .seek_disable_cb = on_scan_stopped, .seek_result_cb = on_scan_data};
@@ -378,7 +380,8 @@ bool server_radio_start(void)
  */
 static bool register_service(void)
 {
-    sle_addr_t local               = {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_SERVER_ADDRESS};
+    sle_addr_t local               = {.type = SLE_ADDRESS_TYPE_PUBLIC};
+    j232_address(local.addr, s_identity);
     sle_uuid_t uuid                = h21e_fw_uuid(HRTD_J232_SLE_SERVICE);
     uint16_t service               = 0U;
     uint8_t value[]                = {0U, 0U};
@@ -402,9 +405,9 @@ static bool register_service(void)
     if (sle_set_local_addr(&local) != ERRCODE_SUCC) {
         return false;
     }
-#if defined(CONFIG_HRTD_J232_TEST_CLEAR_PAIR) && HRTD_J232_SERVER_NODE == 1U
+#if defined(CONFIG_HRTD_J232_TEST_CLEAR_PAIR)
     static bool s_clear_attempted; /**< 只在本次启动的首次服务注册前清除汇集端。 */
-    if (!s_clear_attempted) {
+    if (s_identity.node == 1U && !s_clear_attempted) {
         s_clear_attempted = true;
         s_clear_status    = (uint32_t)sle_remove_all_pairs();
     }
@@ -632,7 +635,8 @@ void server_radio_get_info(h21e_radio_info_t *out)
     out->auth_events       = s_auth_events;
     out->sec_status        = s_sec_status;
     out->clear_status      = s_clear_status;
-    (void)snprintf(out->build_id, sizeof(out->build_id), "%s", HRTD_J232_FW_VERSION);
+    _Static_assert(sizeof(HRTD_J232_FW_VERSION) <= sizeof(out->build_id), "firmware version too long");
+    memcpy(out->build_id, HRTD_J232_FW_VERSION, sizeof(HRTD_J232_FW_VERSION));
 }
 
 /**
@@ -665,7 +669,7 @@ void server_radio_make_scan_diag(h21e_record_t *report)
 h21e_server_tx_t server_radio_tx(uint32_t now_us)
 {
     h21e_server_tx_t tx = {
-        .now_us = now_us, .worst_us = HRTD_J232_AIRTIME_BOUND_US, .node = HRTD_J232_SERVER_NODE};
+        .now_us = now_us, .worst_us = HRTD_J232_AIRTIME_BOUND_US, .node = s_identity.node, .install = server_radio_start};
 
     if (s_connected && s_subscribed && s_access != 0U && s_supported_value != 0U) {
         tx.sender = server_sdk_sender(&s_peer, s_supported_value);

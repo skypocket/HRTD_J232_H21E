@@ -155,12 +155,12 @@ internal sealed partial class Viewer
     }
     void SetupWorkspace()
     {
-        Text = "J232   ·   星闪联调工作台    v0.5.1";
+        Text = "J232   ·   星闪联调工作台    v0.6.0";
         BackColor = Color.FromArgb(240, 245, 248);
         ForeColor = Ink;
         var shell = Split(164);
         Controls.Add(shell);
-        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 52, 52, 0, 46);
+        var rail = Stack(73, 42, 52, 52, 52, 52, 52, 52, 52, 52, 0, 46);
         rail.Margin = Padding.Empty;
         rail.BackColor = Navy;
         var brand = Line();
@@ -173,8 +173,8 @@ internal sealed partial class Viewer
         subtitle.ForeColor = Color.FromArgb(118, 205, 199);
         rail.Controls.Add(subtitle);
         var host = new Panel { Dock = DockStyle.Fill, Margin = new Padding(2, 5, 2, 0) };
-        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录", "参数设置", "功耗测试" };
-        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab, settingsTab, powerTab };
+        string[] names = { "设备监测", "串口与透传", "压力测试", "故障录波", "历史记录", "参数设置", "功耗测试", "设备配置" };
+        var pages = new[] { liveTab, debugTab, stressTab, waveTab, historyTab, settingsTab, powerTab, identityTab };
         for (int i = 0; i < pages.Length; i++)
         {
             int icon = i;
@@ -230,6 +230,14 @@ internal sealed partial class Viewer
                             g.DrawEllipse(p, x - 2, 1 + j * 6, 4, 4);
                         }
                     }
+                    if (icon == 7)
+                    {
+                        g.DrawRectangle(p, 0, 2, 19, 15);
+                        g.DrawEllipse(p, 4, 5, 4, 4);
+                        g.DrawArc(p, 2, 10, 8, 7, 190, 160);
+                        g.DrawLine(p, 12, 7, 16, 7);
+                        g.DrawLine(p, 12, 11, 16, 11);
+                    }
                     if (icon == 6)
                         g.DrawLines(p, new[] { new Point(11, 0), new Point(2, 11), new Point(9, 11),
                                                new Point(7, 19), new Point(17, 7), new Point(10, 7), new Point(11, 0) });
@@ -247,7 +255,7 @@ internal sealed partial class Viewer
         }
         rail.Controls.Add(new Panel());
         var foot = Line();
-        foot.Text = "    v0.5.1   /   台架版";
+        foot.Text = "    v0.6.0   /   台架版";
         foot.ForeColor = Color.LightSteelBlue;
         rail.Controls.Add(foot);
         var main = Stack(58, 54, 0, 9, 31);
@@ -273,6 +281,7 @@ internal sealed partial class Viewer
         SetupHistory();
         SetupSettings();
         SetupPower();
+        SetupIdentity();
         Navigate(liveTab);
     }
     void SetupLive()
@@ -331,8 +340,8 @@ internal sealed partial class Viewer
         a[1] = (byte)(phase.SelectedIndex + 1);
         a[2] = 15;
         Wire.Words(1824, 3840000, 1, 0, 0, 3, 1823, 0, 0, 0, 1000000, 12800).CopyTo(a, 4);
-        Encoding.ASCII.GetBytes("v0.5.0").CopyTo(a, 64);
-        Encoding.ASCII.GetBytes("v0.5.0").CopyTo(a, 96);
+        Encoding.ASCII.GetBytes("v0.6.0").CopyTo(a, 64);
+        Encoding.ASCII.GetBytes("v0.6.0").CopyTo(a, 96);
         for (int i = 0; i < 150; i++)
         {
             double t = i / 10.0;
@@ -444,6 +453,13 @@ internal sealed partial class Viewer
     }
     void PreviewPage(string arg)
     {
+        if (arg == "--identity" || arg == "--idsmall")
+        {
+            Navigate(identityTab);
+            ShowHub(new ushort[] { 12, 3001, 3002, 0 });
+            ShowIdentity(new DeviceId(1, 12, 3001, 4), "模拟数据");
+            return;
+        }
         if (arg == "--power" || arg == "--powersmall")
         {
             PreviewPower();

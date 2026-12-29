@@ -618,8 +618,10 @@ static status_t feed_data_record(hd21e_client_t *ctx, const h21e_record_t *reque
         if (now_us >= ctx->transfer_until) ctx->transfer_node = 0U;
         const bool same            = ctx->transfer_node == node && ctx->transfer_session == session && id == ctx->transfer_id;
         const bool opening         = (op == J232_GRANT && len == 12U) || (op == J232_BEGIN && len == 16U);
-        const bool probe           = op >= J232_ECHO && op <= J232_SET;
-        const bool valid           = op == J232_ECHO ? (len > 0U && len <= J232_BLOCK) : (op == J232_SET ? len == J232_SETTINGS_BYTES : len == 0U);
+        const bool probe = (op >= J232_ECHO && op <= J232_SET) || op == J232_ID_GET || op == J232_ID_SET;
+        const bool valid = op == J232_ECHO ? (len > 0U && len <= J232_BLOCK) :
+                           op == J232_SET ? len == J232_SETTINGS_BYTES :
+                           op == J232_ID_SET ? len == J232_ID_SET_BYTES : len == 0U;
         const bool query           = (probe && valid && !ctx->transfer_node) || ((op == J232_OFFER || op == J232_INFO) && len == 0U);
         const bool permitted       = query || (!probe && id != 0U && (same || (opening && !ctx->transfer_node)));
         h21e_send_outcome_t result = H21E_SEND_REJECTED;

@@ -177,6 +177,10 @@ internal sealed partial class Viewer
     void ReadBuildInfo(Wire wire, string dir, CancellationToken token)
     {
         var snap = wire.Monitor(3);
+        DeviceId identity = null;
+        try { identity = DeviceId.Read(wire, 1); }
+        catch (TimeoutException) { }
+        catch (InvalidDataException) { }
         string client = wire.ClientVersion();
         token.ThrowIfCancellationRequested();
         Invoke((Action)(() =>
@@ -184,7 +188,7 @@ internal sealed partial class Viewer
             mcuBuild.Text = snap.Mcu;
             serverBuild.Text = snap.Server;
             clientBuild.Text = client ?? "";
-            deviceInfo = phase.Text + " · " + com.Text + " · " + baud.Text + " bit/s · ADC " + snap.MainHz + " / " +
+            deviceInfo = (identity == null ? phase.Text : identity.ToString()) + " · " + com.Text + " · " + baud.Text + " bit/s · ADC " + snap.MainHz + " / " +
                          snap.AuxHz + " S/s";
             versionOrigin = "设备读回   " + phase.Text + "   " + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz") +
                 (string.IsNullOrWhiteSpace(snap.Server) ? "   ·   未读到 Server 版本" : "") +
@@ -392,7 +396,7 @@ internal sealed partial class Viewer
     {
         Navigate(powerTab);
         meterPort.Text = "COM3";
-        mcuBuild.Text = serverBuild.Text = clientBuild.Text = "v0.5.0";
+        mcuBuild.Text = serverBuild.Text = clientBuild.Text = "v0.6.0";
         powerNote.Text = "低功耗 · 32 MHz · 回环测试";
         powerSource.Text = "模拟数据    ·    A 相    ·    未连接设备";
         var d = new PowerData(0);

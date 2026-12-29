@@ -377,7 +377,7 @@ static void client_send_help(bool at)
     client_send_text(" pps status | pps stop\r\n");
     client_send_text(" pps start <domain> <second> <width_us>\r\n");
     client_send_text(" mode | mode data | data\r\n");
-    client_send_text("AT: AT, AT+HELP?, AT+STATUS?, AT+LINK?, AT+PPS?\r\n");
+    client_send_text("AT: AT, AT+HELP?, AT+STATUS?, AT+LINK?, AT+PPS?, AT+GROUP?, AT+GROUP=n\r\n");
     client_send_text("AT+PPS=START,<domain>,<second>,<width_us>\r\n");
     client_send_text("AT+PPS=STOP, AT+MODE?, AT+MODE=1, AT+BAUD?\r\n");
     client_send_text("+++ returns from H21E data mode to command mode\r\n");
@@ -551,6 +551,23 @@ static bool client_shell_execute(char *line, h21e_record_t *report)
             client_send_text("OK\r\n");
         } else if (strcmp(line, "AT+HELP?") == 0) {
             client_send_help(true);
+        } else if (strcmp(line, "AT+GROUP?") == 0) {
+            client_send_text("+GROUP:");
+            client_send_uint(client_radio_group());
+            for (uint8_t i = 1U; i <= 3U; ++i) {
+                client_send_text(",");
+                client_send_uint(client_radio_device(i));
+            }
+            client_send_text("\r\nOK\r\n");
+        } else if (strncmp(line, "AT+GROUP=", 9U) == 0) {
+            const char *cursor = line + 9;
+            uint32_t group;
+            if (*cursor >= '0' && *cursor <= '9' && client_parse_u32(&cursor, &group) && !*cursor &&
+                group && group <= UINT16_MAX && client_radio_select((uint16_t)group)) {
+                client_send_text("+GROUP:");
+                client_send_uint(group);
+                client_send_text("\r\nOK\r\n");
+            } else client_send_text("ERROR\r\n");
         } else if (strcmp(line, "AT+STATUS?") == 0) {
             client_send_text("+STATUS:\r\n");
             client_send_status(true);

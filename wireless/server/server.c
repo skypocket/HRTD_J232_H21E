@@ -233,6 +233,20 @@ bool server_receive_uart(h21e_server_t *server, const h21e_server_tx_t *tx,
         return false;
     }
 
+    if (request.type == H21E_INSTALL) {
+        j232_identity_t id;
+        if (!tx->install || request.length != J232_ID_BYTES || !j232_id_unpack(request.payload, &id)) return false;
+        if (server->identity.node) {
+            if (!j232_id_equal(server->identity, id)) return false;
+        } else {
+            if (!tx->install(id)) return false;
+            server->identity = id;
+        }
+        *report = request;
+        report->type = H21E_INSTALLED;
+        return true;
+    }
+    if (tx->install && !server->identity.node) return false;
     switch (request.type) {
         case H21E_WINDOW_SET:
             server_set_window(server, &request, tx->now_us, report);

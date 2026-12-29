@@ -13,7 +13,10 @@
 #include "hd21e_f407.h"
 
 #include "hd21e.h"
-#include "j232_transfer.h"
+#include "j232_identity.h"
+#ifdef HC32F460
+#include "settings.h"
+#endif
 #include "main.h"
 #include "sampling.h"
 #include "uart6_dma.h"
@@ -131,7 +134,11 @@ status_t hd21e_f407_bind(void)
     }
 
     s_config = (hd21e_config_t){
-        .node    = ACQ_NODE,
+#ifdef HC32F460
+        .identity = acq_identity(),
+#else
+        .identity = J232_FACTORY_ID,
+#endif
         .session = 0x1234U,
         .io      = {
             .ctx      = NULL,

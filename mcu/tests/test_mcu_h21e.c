@@ -152,6 +152,10 @@ int main(void)
     (void)radio_step(dev, s_now_us, 4U);
     assert(s_wake == GPIO_PIN_SET && s_sent.type == 0U);
     deliver(&boot);
+    assert(s_sent.type == H21E_INSTALL);
+    s_sent.type = H21E_INSTALLED;
+    deliver(&s_sent);
+    s_sent = (h21e_record_t){0};
     hd21e_f407_get_status(&status);
     assert(status.boot_seen && status.boot_count == 1U && !status.window_requested);
 
@@ -177,6 +181,10 @@ int main(void)
     hd21e_f407_get_status(&status);
     assert(status.uart_length == 0U);
     deliver(&boot);
+    assert(s_sent.type == H21E_INSTALL);
+    s_sent.type = H21E_INSTALLED;
+    deliver(&s_sent);
+    s_sent = (h21e_record_t){0};
     hd21e_f407_get_status(&status);
     assert(status.boot_count == 2U);
     assert(radio_open_rx(dev, &window) == OK);

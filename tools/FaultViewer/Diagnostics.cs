@@ -63,6 +63,7 @@ internal static class Codec
                                       { 0x41, "GRANT 授权" },   { 0x42, "READ 读块" },      { 0x43, "CLOSE 关闭" },
                                       { 0x44, "ECHO 回环" },    { 0x45, "MONITOR 诊断" },   { 0x46, "GET 读取参数" },
                                       { 0x47, "SET 设置参数" }, { 0x48, "BEGIN 开始升级" }, { 0x49, "WRITE 写块" },
+                                      { 0x4d, "ID_GET 读取身份" }, { 0x4e, "ID_SET 保存身份" },
                                       { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" }, { 0x4c, "INFO 升级状态" },
                                       { 0x70, "PPS_ARM" } };
     internal static bool Known(byte type) { return types.ContainsKey(type); }
@@ -114,12 +115,18 @@ internal static class Codec
                        U16(a, route), a[route + 2], a[route + 3], U16(a, route + 4), a[p + 1], Wire.U(a, p + 4),
                        Wire.U(a, p + 8));
         int k = p + 12, n = U16(a, p + 2);
-        if (resp && n > 0 && op >= 0x40 && op <= 0x4c)
+        if (resp && n > 0 && op >= 0x40 && op <= 0x4e)
         {
             byte code = a[k++];
             n--;
             s.AppendFormat("\r\n结果={0} {1}", code, code < Errors.Length ? Errors[code] : "未知");
             if (code != 0) return s.ToString();
+        }
+        if ((op == 0x4d || op == 0x4e) && (resp ? n == 12 : n == 20))
+        {
+            s.AppendFormat("\r\n相号={0}   组号={1}   设备编号={2}   修订号={3}", a[k+1], U16(a,k+2),
+                           U16(a,k+4), Wire.U(a,k+8));
+            if (!resp) s.AppendFormat("\r\n新相号={0}   新组号={1}   新设备编号={2}", a[k+13], U16(a,k+14), U16(a,k+16));
         }
         if ((op == 0x46 || op == 0x47) && n == 64)
         {

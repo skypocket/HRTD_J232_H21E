@@ -5,7 +5,7 @@ New-Item -ItemType Directory -Force -Path (Split-Path $out) | Out-Null
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $auxOut = Join-Path $PSScriptRoot '../../build/mcu/test_aux_window.exe'
-    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I HC32F460/port -I common -I common/protocol tests/test_aux_window.c -o $auxOut
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I HC32F460/port -I ../common/protocol -I common -I common/protocol tests/test_aux_window.c -o $auxOut
     if ($LASTEXITCODE) { throw 'ADC2 timing test compilation failed' }
     & $auxOut
     if ($LASTEXITCODE) { throw 'ADC2 timing test failed' }

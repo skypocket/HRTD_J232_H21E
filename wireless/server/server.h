@@ -13,6 +13,7 @@
 #define H21E_SERVER_H
 
 #include "h21e_link.h"
+#include "j232_identity.h"
 
 enum {
     SERVER_SCAN = 1U,
@@ -21,6 +22,7 @@ enum {
 };
 
 typedef struct {
+    j232_identity_t identity;
     h21e_assembly_t assembly;           /**< 连接内业务重组状态。 */
     h21e_assembly_t broadcast_assembly; /**< 广播专用重组槽，与连接内消息隔离。 */
     h21e_uart_rx_t uart;                /**< READY 撤销时使当前解析帧失效。 */
@@ -35,6 +37,7 @@ typedef struct {
 } h21e_server_t;
 
 typedef struct {
+    bool (*install)(j232_identity_t identity);
     h21e_sender_t sender; /**< 已配对、可发送通知的连接。 */
     uint32_t now_us;      /**< 调用前读取的本地单调时间。 */
     uint32_t worst_us;    /**< 整条消息提交及空口完成的已验证上界。 */

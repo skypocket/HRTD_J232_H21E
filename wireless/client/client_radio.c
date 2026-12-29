@@ -11,6 +11,9 @@
  */
 #include "client_radio.h"
 #include "client_install.h"
+#include "j232_endian.h"
+#include "nv.h"
+#include "hal_reboot.h"
 #include "client_sdk.h"
 #include "h21e_fw_service.h"
 #include "h21e_sdk_phy.h"
@@ -40,11 +43,11 @@ typedef struct {
     bool connected;        /**< 已找到对应物理连接，可能仍在等待配对。 */
 } client_radio_peer_t;
 
-/** @brief 按台架 A、B、C 顺序保存绑定地址。 */
-static const sle_addr_t s_addresses[CLIENT_NODE_COUNT] = {
-    {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_NODE_A},
-    {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_NODE_B},
-    {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_NODE_C}};
+/** @brief 只接收本组设备。SDK 连接事件还须命中本次扫描选定的完整地址。 */
+static sle_addr_t s_addresses[CLIENT_NODE_COUNT];
+static sle_addr_t s_hub = {.type = SLE_ADDRESS_TYPE_PUBLIC};
+static uint16_t s_group;
+static uint64_t s_reboot_at;
 
 static client_radio_peer_t s_peers[CLIENT_NODE_COUNT]; /**< 应用任务独占。 */
 static uint8_t s_client_id;                            /**< SDK SSAP 客户端实例。 */
@@ -77,7 +80,7 @@ bool client_radio_compact_send(const h21e_record_t *record, uint64_t until_us)
     sle_announce_data_t data          = {.announce_data_len = (uint16_t)(record->length + 2U),
                                          .announce_data     = bytes};
     const sle_announce_param_t params = {
-        .announce_handle = COMPACT_ADV_ID, .announce_mode = SLE_ANNOUNCE_MODE_NONCONN_NONSCAN, .announce_level = SLE_ANNOUNCE_LEVEL_NORMAL, .announce_gt_role = SLE_ANNOUNCE_ROLE_T_NO_NEGO, .announce_interval_min = 64U, .announce_interval_max = 64U, .announce_channel_map = 7U, .announce_tx_power = 0x7F, .own_addr = {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_HUB_ADDRESS}};
+        .announce_handle = COMPACT_ADV_ID, .announce_mode = SLE_ANNOUNCE_MODE_NONCONN_NONSCAN, .announce_level = SLE_ANNOUNCE_LEVEL_NORMAL, .announce_gt_role = SLE_ANNOUNCE_ROLE_T_NO_NEGO, .announce_interval_min = 64U, .announce_interval_max = 64U, .announce_channel_map = 7U, .announce_tx_power = 0x7F, .own_addr = s_hub};
     s_diag.compact_stage    = 2U;
     s_diag.compact_param_rc = (uint32_t)sle_set_announce_param(COMPACT_ADV_ID, &params);
     if (s_diag.compact_param_rc != ERRCODE_SUCC) {
@@ -110,6 +113,7 @@ bool client_radio_compact_send(const h21e_record_t *record, uint64_t until_us)
  */
 void client_radio_compact_poll(uint64_t now_us)
 {
+    if (s_reboot_at && now_us >= s_reboot_at) hal_reboot_chip();
     if (s_compact_stop_us != 0U && now_us >= s_compact_stop_us) {
         s_diag.compact_stop_rc = (uint32_t)sle_stop_announce(COMPACT_ADV_ID);
         if (s_diag.compact_stop_rc == ERRCODE_SUCC) {
@@ -133,11 +137,18 @@ static void on_compact_started(uint32_t id, errcode_t status)
     }
 }
 
+static uint8_t scan_node(const sle_addr_t *address)
+{
+    if (address->type != SLE_ADDRESS_TYPE_PUBLIC) return NO_NODE;
+    const uint8_t node = j232_peer_node(address->addr, s_group);
+    return node ? (uint8_t)(node - 1U) : NO_NODE;
+}
+
 /** @brief 用绑定地址在三路设备表中定位节点。 @param[in] address 来源地址。 @return 下标或 NO_NODE。 */
 static uint8_t find_address(const sle_addr_t *address)
 {
     for (uint8_t i = 0U; i < CLIENT_NODE_COUNT; ++i) {
-        if (h21e_fw_addr_is(&s_addresses[i], address)) {
+        if (s_addresses[i].addr[5] && h21e_fw_addr_is(&s_addresses[i], address)) {
             return i;
         }
     }
@@ -171,7 +182,7 @@ static void resume_scan(void)
     }
 
     for (uint8_t i = 0U; i < CLIENT_NODE_COUNT; ++i) {
-        if (!s_peers[i].connected && h21e_fw_addr_configured(&s_addresses[i])) {
+        if (!s_peers[i].connected) {
             sle_seek_param_t requested = params;
 
             ++s_diag.scan_requests;
@@ -209,7 +220,7 @@ static void on_enabled(uint8_t status)
 static void on_found(sle_seek_result_info_t *result)
 {
     ++s_diag.scan_results;
-    if (result != NULL && find_address(&result->addr) != NO_NODE) {
+    if (result != NULL && scan_node(&result->addr) != NO_NODE) {
         const h21e_fw_event_t event = {.kind = FW_SLE_SCAN_FOUND, .address = result->addr};
 
         ++s_diag.scan_matches;
@@ -372,6 +383,38 @@ static void on_phy(uint16_t connection, errcode_t status, const sle_set_phy_t *p
     (void)h21e_sdk_apply_mcs(connection, phy, status);
 }
 
+/** @brief Client 只持久化所管理的组，三相设备地址在扫描时获取。 */
+static uint16_t load_group(void)
+{
+    uint16_t length = 0U;
+    uint8_t data[4];
+    if (uapi_nv_read(J232_GROUP_KEY, sizeof(data), &length, data) != ERRCODE_SUCC ||
+        length != sizeof(data) || (j232_read_le16(data) ^ j232_read_le16(data + 2)) != UINT16_MAX) return 0U;
+    return j232_read_le16(data);
+}
+
+uint16_t client_radio_group(void) { return s_group; }
+
+uint16_t client_radio_device(uint8_t node)
+{
+    if (!node || node > CLIENT_NODE_COUNT || !s_peers[node - 1U].connected) return 0U;
+    return j232_read_le16(s_addresses[node - 1U].addr + 3);
+}
+
+bool client_radio_select(uint16_t group)
+{
+    if (!group || s_reboot_at) return false;
+    if (group == s_group) return true;
+    uint8_t data[4];
+    j232_write_le16(data, group);
+    j232_write_le16(data + 2, (uint16_t)~group);
+    if (uapi_nv_write(J232_GROUP_KEY, data, sizeof(data)) != ERRCODE_SUCC) return false;
+    const errcode_t rc = uapi_nv_flush();
+    if ((rc != ERRCODE_SUCC && rc != ERRCODE_NOT_SUPPORT) || load_group() != group) return false;
+    s_reboot_at = uapi_tcxo_get_us() + 500000U;
+    return true;
+}
+
 /**
  * @brief 注册设备、发现和连接回调，向 SDK 提交 SLE 启用请求。
  * @return 所有回调及启用请求已受理时为 true。
@@ -379,6 +422,9 @@ static void on_phy(uint16_t connection, errcode_t status, const sle_set_phy_t *p
  */
 bool client_radio_start(void)
 {
+    s_group = load_group();
+    if (!s_group) s_group = 1U;
+    j232_address(s_hub.addr, (j232_identity_t){0U, s_group, 0U});
     static sle_dev_manager_callbacks_t s_device = {.sle_enable_cb = on_enabled};
     static sle_announce_seek_callbacks_t s_seek = {
         .announce_enable_cb = on_compact_started, .seek_result_cb = on_found, .seek_disable_cb = on_stopped};
@@ -624,7 +670,7 @@ bool client_radio_step(h21e_client_t *client, h21e_record_t *report)
 
     switch (event.kind) {
         case FW_SLE_ENABLED: {
-            sle_addr_t local = {.type = SLE_ADDRESS_TYPE_PUBLIC, .addr = HRTD_J232_HUB_ADDRESS};
+            sle_addr_t local = s_hub;
 
             if (event.status != ERRCODE_SUCC || sle_set_local_addr(&local) != ERRCODE_SUCC) {
                 return false;
@@ -646,10 +692,11 @@ bool client_radio_step(h21e_client_t *client, h21e_record_t *report)
             return false;
         }
         case FW_SLE_SCAN_FOUND: {
-            uint8_t node = find_address(&event.address);
+            uint8_t node = scan_node(&event.address);
 
             if (s_seeking && s_connecting == NO_NODE && node != NO_NODE &&
                 !s_peers[node].connected && sle_stop_seek() == ERRCODE_SUCC) {
+                s_addresses[node] = event.address;
                 s_connecting = node;
             }
             return false;

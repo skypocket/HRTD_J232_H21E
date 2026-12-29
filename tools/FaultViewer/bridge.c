@@ -22,6 +22,7 @@ static bool s_received;
 static bool s_answered;
 static uint32_t s_now = 100U;
 static uint32_t s_seq;
+static uint32_t peer_generation = 1U;
 static uint32_t s_interrupt;
 static int s_mode;
 static uint32_t s_fail_word;
@@ -30,7 +31,8 @@ static uint32_t s_fail_word;
 static void mock_monitor(uint8_t *out)
 {
     memset(out, 0, J232_MONITOR_LEN);
-    out[0] = out[1] = 1U;
+    out[0] = 1U;
+    out[1] = acq_identity().node;
     out[2] = 15U;
     j232_write_le32(out + 8, 123456U);
     j232_write_le32(out + 44, 1000000U);
@@ -43,7 +45,7 @@ static void mock_monitor(uint8_t *out)
 /** @brief 模拟扇区擦除和指定地址的中断。 @param[in] address 扇区地址。 @return 模拟操作成功。 */
 bool test_erase(uint32_t address)
 {
-    assert(address >= FW_APP && address <= 0x6c000U && !(address % FW_SECTOR));
+    assert(address >= FW_APP && address <= 0x70000U && !(address % FW_SECTOR));
     if (s_interrupt && address == s_interrupt) {
         s_interrupt = 0U;
         return false;
@@ -54,7 +56,7 @@ bool test_erase(uint32_t address)
 /** @brief 检查地址和擦除状态。 @param[in] address 对齐地址。 @param[in] value 新数据。 @return 模拟写入成功。 */
 bool test_write(uint32_t address, uint32_t value)
 {
-    assert(address >= FW_APP && address < 0x6e000U && j232_read_le32(test_flash + address) == UINT32_MAX);
+    assert(address >= FW_APP && address < 0x72000U && j232_read_le32(test_flash + address) == UINT32_MAX);
     if (address == s_fail_word) return false;
     j232_write_le32(test_flash + address, value);
     return true;
@@ -71,7 +73,7 @@ static bool up(void *ctx, const uint8_t *data, size_t n)
 {
     (void)ctx;
     const h21e_client_rx_t rx = {.data = data, .length = n, .now_us = s_now};
-    s_answered                = client_receive_value(&s_client.route, 1U, 1U, &rx, &s_up);
+    s_answered                = client_receive_value(&s_client.route, acq_identity().node, peer_generation, &rx, &s_up);
     return true;
 }
 /** @brief 覆盖禁止越权、失效记录、任务过期和无效镜像。 */
@@ -98,6 +100,8 @@ static void branch_tests(void)
     m.opcode = J232_GRANT;
     j232_write_le32(p + 8, 19456);
     assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 1 && reply[0] == 0);
+    m.opcode = J232_ID_SET;
+    assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_SET;
     assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_ECHO;
@@ -127,23 +131,30 @@ static void boot_tests(void)
 {
     static uint8_t before[sizeof(test_flash)];
     memcpy(before, test_flash, sizeof(test_flash));
+    const j232_identity_t id = acq_identity();
     s_interrupt = FW_BACKUP + FW_SECTOR;
     assert(update_boot());
     assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
     assert(update_boot());
     assert(update_boot());
     assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
     memcpy(test_flash, before, sizeof(test_flash));
     s_interrupt = FW_APP + FW_SECTOR;
     assert(update_boot());
     assert(memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
     memcpy(test_flash, before, sizeof(test_flash));
     test_flash[FW_STAGE + 40] ^= 1;
     assert(update_boot() && memcmp(test_flash + FW_APP, before + FW_APP, FW_SIZE) == 0);
+    assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
     memcpy(test_flash, before, sizeof(test_flash));
     assert(update_boot());
     assert(!memcmp(test_flash + FW_APP, before + FW_STAGE, j232_read_le32(test_flash + FW_META)));
     assert(update_confirm() && update_boot());
+    assert(!memcmp(test_flash + 0x6a000, before + 0x6a000, 4U * FW_SECTOR));
+    settings_init();
+    assert(j232_id_equal(id, acq_identity()));
     assert(!memcmp(test_flash + FW_APP, before + FW_STAGE, j232_read_le32(test_flash + FW_META)));
 }
 /** @brief 将下行业务交给 MCU 并通过 Server 回传，指定两块故意破坏 CRC 以验证重传。 */
@@ -167,15 +178,24 @@ static void exchange(void)
     h21e_record_t tx = {.type = H21E_DATA_TX, .token = ++s_seq};
     j232_write_le32(tx.payload, s_server.window_id);
     j232_write_le16(tx.payload + 4, j232_read_le16(p));
-    tx.payload[6] = 1U;
+    tx.payload[6] = acq_identity().node;
     j232_write_le16(tx.payload + 8, (uint16_t)s_seq);
     size_t size = 0;
     assert(business_message_encode((uint8_t)(msg.opcode | 128U), msg.transaction, s_seq, result, n, tx.payload + 12, 256, &size));
     j232_write_le16(tx.payload + 10, (uint16_t)size);
     tx.length                  = (uint16_t)(12U + size);
-    const h21e_server_tx_t cfg = {.node = 1, .now_us = s_now, .worst_us = 1000U, .sender = {.max_value = 80, .submit = up}};
+    const h21e_server_tx_t cfg = {.node = acq_identity().node, .now_us = s_now, .worst_us = 1000U, .sender = {.max_value = 80, .submit = up}};
     assert(server_submit_data(&s_server, &cfg, &tx) == H21E_SEND_ACCEPTED);
     assert(s_answered);
+    if (identity_pending()) {
+        const uint8_t old = acq_identity().node;
+        settings_init();
+        if (old != acq_identity().node) {
+            const h21e_sender_t sender = {.submit = down, .max_value = 80};
+            assert(client_set_peer(&s_client.route, old, peer_generation, NULL));
+            assert(client_set_peer(&s_client.route, acq_identity().node, ++peer_generation, &sender));
+        }
+    }
     uint8_t wire[H21E_UART_FRAME_MAX] = {0};
     size                              = h21e_encode_uart(&s_up, wire);
     if (s_seq == 5U || s_seq == 180U) wire[size - 1U] ^= 1U;
@@ -184,6 +204,45 @@ static void exchange(void)
     putchar('\n');
     fflush(stdout);
 }
+static void identity_tests(void)
+{
+    uint8_t b[J232_ID_SET_BYTES] = {0};
+    uint8_t r[J232_ID_STATE];
+    const j232_identity_t first = {2, 11, 65535};
+    const j232_identity_t second = {3, 12, 201};
+    const j232_identity_t factory = acq_identity();
+    assert(factory.device && factory.node == 1 && factory.group == 1);
+    assert(identity_command(J232_ID_GET, NULL, 0, b) == J232_OK && b[1] == 1);
+    assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_INVALID);
+    j232_id_pack(b + 12, first);
+    ++b[8];
+    assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_CHANGED);
+    --b[8];
+    assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_OK);
+    assert(identity_pending() && acq_identity().node == 1U);
+    assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_OK && j232_read_le32(r + 8) == 1U);
+    settings_init();
+    assert(!identity_pending() && j232_id_equal(acq_identity(), first));
+    memcpy(b, r, sizeof(r));
+    j232_id_pack(b + 12, second);
+    for (unsigned i = 0; i < 20; i += 4) {
+        s_fail_word = 0x70000U + i;
+        assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_IO);
+        settings_init();
+        assert(j232_id_equal(acq_identity(), first));
+    }
+    s_fail_word = 0;
+    assert(identity_command(J232_ID_SET, b, sizeof(b), r) == J232_OK);
+    settings_init();
+    assert(j232_id_equal(acq_identity(), second));
+    test_flash[0x70000U + 4U] ^= 1;
+    settings_init();
+    assert(j232_id_equal(acq_identity(), first));
+    assert(test_erase(0x6e000U) && test_erase(0x70000U));
+    settings_init();
+    assert(j232_id_equal(factory, acq_identity()));
+}
+
 /** @brief 验证整组拒绝、提交中断和 CRC 损坏后的参数回退。 */
 static void settings_tests(void)
 {
@@ -233,6 +292,7 @@ int main(void)
     for (size_t i = 0; i < BENCH_RECORD_FRAMES; ++i) s_wave.samples[i] = (uint16_t)(i % 4096U);
     for (size_t i = 0; i < 2048; ++i) s_aux[i] = (uint16_t)i;
     settings_init();
+    identity_tests();
     settings_tests();
     branch_tests();
     assert(hd21e_client_init(&s_client, NULL) == OK && hd21e_client_start(&s_client) == OK);

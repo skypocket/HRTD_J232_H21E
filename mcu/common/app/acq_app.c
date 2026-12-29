@@ -16,6 +16,8 @@
 #include "settings.h"
 #include "hrtd_j232_version.h"
 #include "update.h"
+#else
+static j232_identity_t acq_identity(void) { return (j232_identity_t)J232_FACTORY_ID; }
 #endif
 #include "j232_endian.h"
 #include "acq_business.h"
@@ -363,7 +365,7 @@ static status_t shell_h21e_send(void *context)
 
     const radio_tx_meta_t meta = {
         .session     = 0x1234U,
-        .source      = ACQ_NODE,
+        .source      = acq_identity().node,
         .destination = 0U,
         .message_id  = (uint16_t)txn};
 
@@ -417,7 +419,7 @@ static status_t business_send(void *context, const uint8_t *frame, size_t length
 static void business_init(void)
 {
     const acq_business_cfg_t cfg = {
-        .node = ACQ_NODE,
+        .node = acq_identity().node,
 #if CONFIG_TEST_WIRED_PPS
         .arm_pps = arm_wired_pps
 #endif
@@ -596,7 +598,7 @@ static void monitor_snapshot(uint8_t *out)
     hd21e_f407_get_status(&rf);
     memset(out, 0, J232_MONITOR_LEN);
     out[0] = 1U;
-    out[1] = ACQ_NODE;
+    out[1] = acq_identity().node;
     out[2] = rf.link_up ? 1U : 0U;
     out[3] = (uint8_t)state.restart_reason;
 #if CONFIG_TEST_WIRED_PPS
@@ -629,7 +631,7 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
-    const radio_tx_meta_t meta          = {.session = session, .source = ACQ_NODE, .destination = 0U, .message_id = (uint16_t)seq};
+    const radio_tx_meta_t meta          = {.session = session, .source = acq_identity().node, .destination = 0U, .message_id = (uint16_t)seq};
     const io_due_t due                  = {.not_before_us = now, .finish_by_us = now + 800000U};
     uint32_t token                      = 0U;
     if (business_message_encode((uint8_t)(m->opcode | J232_RESPONSE), m->transaction, seq, body, n, bytes, sizeof(bytes), &length)) {
@@ -664,7 +666,7 @@ static bool transfer_rx(const io_rx_t *rx, uint64_t now)
     if (!j232_transfer_request(p[H21E_RX_HEADER + 1U])) return false;
     const uint16_t session = j232_read_le16(p);
     business_message_t m   = {0};
-    if (!hd21e_f407_link_up() || !session || p[2] != 0U || p[3] != ACQ_NODE || j232_read_le16(p + 6) != rx->len - H21E_RX_HEADER ||
+    if (!hd21e_f407_link_up() || !session || p[2] != 0U || p[3] != acq_identity().node || j232_read_le16(p + 6) != rx->len - H21E_RX_HEADER ||
         !business_message_parse(p + H21E_RX_HEADER, rx->len - H21E_RX_HEADER, &m) || !m.transaction || !m.counter ||
         !hold_window(now)) return true;
     (void)transfer_reply(&m, session, acq_business_next_uplink(&s_business), now);
@@ -793,7 +795,7 @@ void acq_app_init(void)
     const slot_cfg_t slots = {
         .entries         = {{50U, 200U, 1U, true}, {250U, 400U, 2U, true}, {450U, 600U, 3U, true}},
         .tx_frame_gap_ms = 50U,
-        .node            = ACQ_NODE};
+        .node            = acq_identity().node};
     if (slot_init(&s_wired_slots, &slots) != OK) {
         acq_board_fatal();
     }
@@ -835,20 +837,25 @@ void acq_app_step(void)
     bench_record_service(&s_bench_record);
     radio_service();
     service_status_led();
-#if ACQ_OTA
+#ifdef HC32F460
     static uint32_t s_reset_ms = 0U;
+#if ACQ_OTA
     static bool s_confirmed    = false;
+#endif
     const uint32_t ms          = acq_board_now_ms();
-    if (update_reset_pending()) {
+    if (identity_pending() || update_reset_pending()) {
         if (!s_reset_ms)
             s_reset_ms = ms;
         else if (ms - s_reset_ms >= 1000U)
             NVIC_SystemReset();
-    } else if (!s_confirmed && ms >= 5000U && hd21e_f407_link_up()) {
+    }
+#if ACQ_OTA
+    else if (!s_confirmed && ms >= 5000U && hd21e_f407_link_up()) {
         sampling_state_t state = {0};
         sampling_get_state(&state);
         if (state.frames >= SAMPLING_HALF_FRAMES) s_confirmed = update_confirm();
     }
+#endif
 #endif
 #if CONFIG_DEBUG_SHELL
     shell_poll_uart();

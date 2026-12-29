@@ -20,6 +20,9 @@
  * @note 上电后从唯一角色任务调用一次。
  */
 bool client_radio_start(void);
+uint16_t client_radio_group(void);
+uint16_t client_radio_device(uint8_t node);
+bool client_radio_select(uint16_t group);
 
 /**
  * @brief 消费一个 SDK 事件，按需要产生 LINK_STATE 或 DATA_RX。

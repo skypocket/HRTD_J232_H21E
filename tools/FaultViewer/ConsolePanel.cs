@@ -295,6 +295,7 @@ internal sealed partial class Viewer
         fft.Enabled = plot.Data != null;
         cancel.Enabled = !free;
         EnablePower();
+        EnableIdentity();
     }
     void BeginCapture()
     {

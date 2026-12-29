@@ -33,6 +33,11 @@ void client_pps_board_led_update(bool online, uint64_t us)
     (void)online;
     (void)us;
 }
+static uint16_t test_group = 1U;
+uint16_t client_radio_group(void) { return test_group; }
+uint16_t client_radio_device(uint8_t node) { return node; }
+bool client_radio_select(uint16_t group) { test_group = group; return true; }
+
 bool client_radio_start(void)
 { return true; }
 bool client_radio_step(h21e_client_t *c, h21e_record_t *r)
@@ -59,6 +64,9 @@ int main(void)
     assert(h21e_fw_role_start());
     const char *cmds[] = {"data\r", "mode data\n", "AT+MODE=1\r"};
     h21e_record_t r    = {0};
+    const char *group_cmd = "AT+GROUP=65535\rAT+GROUP?\rAT+GROUP=0\rAT+GROUP=65536\rAT+GROUP=7x\r";
+    for (const char *c = group_cmd; *c; ++c) (void)h21e_fw_role_byte((uint8_t)*c, 0, &r);
+    assert(test_group == 65535U);
     for (int i = 0; i < 3; i++) {
         assert(osal_printk_control() && !h21e_fw_role_use_binary());
         int count = 0;

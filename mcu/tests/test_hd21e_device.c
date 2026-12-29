@@ -177,7 +177,7 @@ int main(void)
     radio_dev_t dev       = {0};
     hd21e_data_t data     = {0};
     hd21e_config_t config = {
-        .node    = 1U,
+        .identity = {3U, 31U, 222U},
         .session = 0x1234U};
     config.io.send     = fake_send;
     config.io.read     = fake_read;
@@ -201,6 +201,20 @@ int main(void)
     assert(!data.boot_seen);
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(data.boot_seen);
+    h21e_record_t ack = {0};
+    assert(decode_last_sent(&ack) && ack.type == H21E_INSTALL && ack.payload[1] == 3U);
+    ack.type = H21E_INSTALLED;
+    ack.payload[1] = 1U;
+    inject(&ack);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!data.installed);
+    s_io.now_us += 200000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(decode_last_sent(&ack) && ack.type == H21E_INSTALL && ack.payload[1] == 3U);
+    ack.type = H21E_INSTALLED;
+    inject(&ack);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.installed);
     test_link_indication(&dev, &data);
 
     radio_caps_t caps = {0};

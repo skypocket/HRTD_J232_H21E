@@ -2,12 +2,7 @@
 #ifndef J232_TRANSFER_H
 #define J232_TRANSFER_H
 #include <stdint.h>
-#ifndef ACQ_NODE
-#define ACQ_NODE 1U
-#endif
-#if ACQ_NODE < 1 || ACQ_NODE > 3
-#error "ACQ_NODE must be 1, 2 or 3"
-#endif
+#include "j232_identity.h"
 enum {
     J232_OFFER       = 0x40,
     J232_GRANT       = 0x41,
@@ -24,6 +19,8 @@ enum {
     J232_SEAL        = 0x4a,
     J232_RESET       = 0x4b,
     J232_INFO        = 0x4c,
+    J232_ID_GET      = 0x4d,
+    J232_ID_SET      = 0x4e,
     J232_RESPONSE    = 0x80,
     J232_BLOCK       = 128,
     J232_IDLE_US     = 10000000U,
@@ -39,6 +36,6 @@ enum {
 /** @brief 判断连接单播业务是否走逐块应答路径。 @param[in] op 业务操作码。 @return 仅接受已定义的请求。 */
 static inline int j232_transfer_request(uint8_t op)
 {
-    return (op >= J232_OFFER && op <= J232_SET) || (op >= J232_BEGIN && op <= J232_INFO);
+    return op >= J232_OFFER && op <= J232_ID_SET;
 }
 #endif

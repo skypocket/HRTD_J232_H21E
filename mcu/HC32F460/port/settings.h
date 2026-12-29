@@ -3,6 +3,10 @@
 #define J232_SETTINGS_H
 #include <stdint.h>
 #include <stdbool.h>
+#include "j232_identity.h"
+j232_identity_t acq_identity(void);
+bool identity_pending(void);
+uint8_t identity_command(uint8_t op, const uint8_t *body, uint16_t length, uint8_t *reply);
 enum {
     CFG_DEAD, CFG_RATE, CFG_LATCH, CFG_COC, CFG_CDC, CFG_HIGH, CFG_LOW, CFG_INTERVAL,
     CFG_VOLT_PP, CFG_CURR_PP, CFG_VOLT_STEP, CFG_CURR_STEP, CFG_TRIGGER, CFG_COUNT

@@ -59,8 +59,110 @@ static bool intact(const uint8_t *p)
         j232_read_le32(p + CHECK_AT) == ~storage_crc32_update(UINT32_MAX, p, CHECK_AT);
 }
 
+/** @brief 只允许调用方指定的非活动扇区，按字回读，提交标记最后写。 */
+static bool write_slot(uint32_t addr, const uint8_t *bytes, uint32_t size)
+{
+#ifdef OTA_TEST
+    bool ok = test_erase(addr);
+#else
+    sampling_maintenance(true);
+    EFM_REG_Unlock();
+    EFM_FWMC_Cmd(ENABLE);
+    bool ok = EFM_SectorErase(addr) == LL_OK;
+#endif
+    for (uint32_t i = 0U; ok && i < size; i += 4U) {
+        const uint32_t word = j232_read_le32(bytes + i);
+#ifdef OTA_TEST
+        ok = test_write(addr + i, word);
+#else
+        ok = EFM_ProgramWord(addr + i, word) == LL_OK;
+#endif
+        if (ok) ok = j232_read_le32(SLOT(addr + i)) == word;
+    }
+#ifndef OTA_TEST
+    EFM_FWMC_Cmd(DISABLE);
+    EFM_REG_Lock();
+    sampling_maintenance(false);
+#endif
+    return ok;
+}
+
+enum { ID_A = 0x6e000U, ID_B = 0x70000U, ID_SEAL = 0x4a494431U };
+_Static_assert(ID_A == SLOT_B + FW_SECTOR && ID_B == ID_A + FW_SECTOR && ID_B + FW_SECTOR <= 0x80000U,
+               "Identity slots overlap");
+static j232_identity_t running, stored;
+static uint32_t id_slot, id_revision;
+static bool pending;
+
+j232_identity_t acq_identity(void) { return running; }
+bool identity_pending(void) { return pending; }
+
+static bool identity_read(uint32_t addr, j232_identity_t *id)
+{
+    const uint8_t *p = SLOT(addr);
+    return j232_read_le32(p + 16) == ID_SEAL &&
+        j232_read_le32(p + 12) == ~storage_crc32_update(UINT32_MAX, p, 12U) && j232_id_unpack(p, id);
+}
+
+static void identity_init(void)
+{
+    stored = (j232_identity_t)J232_FACTORY_ID;
+    id_slot = id_revision = 0U;
+    pending = false;
+    for (uint32_t addr = ID_A; addr <= ID_B; addr += FW_SECTOR) {
+        j232_identity_t candidate;
+        if (!identity_read(addr, &candidate)) continue;
+        uint32_t seq = j232_read_le32(SLOT(addr + 8U));
+        if (id_slot && seq - id_revision >= 0x80000000U) continue;
+        stored = candidate;
+        id_revision = seq;
+        id_slot = addr;
+    }
+    /* 多块新板逐台配机时，避免重复使用上块板的配对地址。16 位编号仍须核对。 */
+    if (!id_slot) {
+#ifdef OTA_TEST
+        const uint32_t uid[3] = {0x12345678U, 0x02U, 0x03U};
+#else
+        stc_efm_unique_id_t uid;
+        EFM_GetUID(&uid);
+        _Static_assert(sizeof(uid) == 12U, "UID layout");
+#endif
+        uint32_t crc = ~storage_crc32_update(UINT32_MAX, (const uint8_t *)&uid, sizeof(uid));
+        stored.device = (uint16_t)(1U + crc % UINT16_MAX);
+    }
+    running = stored;
+}
+
+/** @brief 保存后以旧身份应答，重启时统一切换无线地址、时隙、源地址和业务过滤。 */
+uint8_t identity_command(uint8_t op, const uint8_t *body, uint16_t length, uint8_t *reply)
+{
+    if (op == J232_ID_SET) {
+        j232_identity_t expected, next;
+        if (!body || length != J232_ID_SET_BYTES || !j232_id_unpack(body, &expected) ||
+            !j232_id_unpack(body + J232_ID_STATE, &next)) return J232_INVALID;
+        if (!j232_id_equal(next, stored)) {
+            if (pending) return J232_BUSY;
+            if (!j232_id_equal(expected, running) || j232_read_le32(body + 8) != id_revision) return J232_CHANGED;
+            const uint32_t addr = id_slot == ID_A ? ID_B : ID_A;
+            uint8_t bytes[20];
+            j232_id_pack(bytes, next);
+            j232_write_le32(bytes + 8, id_revision + 1U);
+            j232_write_le32(bytes + 12, ~storage_crc32_update(UINT32_MAX, bytes, 12U));
+            j232_write_le32(bytes + 16, ID_SEAL);
+            if (!write_slot(addr, bytes, sizeof(bytes)) || !identity_read(addr, &stored)) return J232_IO;
+            id_slot = addr;
+            ++id_revision;
+            pending = true;
+        }
+    } else if (op != J232_ID_GET || length) return J232_INVALID;
+    j232_id_pack(reply, stored);
+    j232_write_le32(reply + 8, id_revision);
+    return J232_OK;
+}
+
 void settings_init(void)
 {
+    identity_init();
     active_slot = 0U;
     generation = 0U;
     memcpy(saved, defaults, sizeof(saved));
@@ -91,29 +193,7 @@ static bool persist(const uint32_t *values)
     pack(bytes + 8U, values);
     j232_write_le32(bytes + CHECK_AT, ~storage_crc32_update(UINT32_MAX, bytes, CHECK_AT));
     j232_write_le32(bytes + SEAL_AT, SEAL);
-#ifdef OTA_TEST
-    bool ok = test_erase(addr);
-#else
-    sampling_maintenance(true);
-    EFM_REG_Unlock();
-    EFM_FWMC_Cmd(ENABLE);
-    bool ok = EFM_SectorErase(addr) == LL_OK;
-#endif
-    for (uint32_t i = 0U; ok && i < sizeof(bytes); i += 4U) {
-        const uint32_t word = j232_read_le32(bytes + i);
-#ifdef OTA_TEST
-        ok = test_write(addr + i, word);
-#else
-        ok = EFM_ProgramWord(addr + i, word) == LL_OK;
-#endif
-        if (ok) ok = j232_read_le32(SLOT(addr + i)) == word;
-    }
-#ifndef OTA_TEST
-    EFM_FWMC_Cmd(DISABLE);
-    EFM_REG_Lock();
-    sampling_maintenance(false);
-#endif
-    if (!ok || !intact(SLOT(addr))) return false;
+    if (!write_slot(addr, bytes, sizeof(bytes)) || !intact(SLOT(addr))) return false;
     active_slot = addr;
     memcpy(saved, values, sizeof(saved));
     return true;

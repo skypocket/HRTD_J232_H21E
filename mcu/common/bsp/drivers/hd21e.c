@@ -189,7 +189,10 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                 ++data->protocol_errors;
                 break;
             }
-            ++data->boot_count;
+            if (++data->boot_count == 0U) data->boot_count = 1U;
+            data->installed = false;
+            data->srv_radio_seen = false;
+            data->install_retry = 0U;
             data->boot_seen = true;
             data->link_up   = false;
             data->window_id = 0U;
@@ -308,7 +311,15 @@ static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t
         h21e_record_t record = {0};
 
         if (h21e_receive_uart(&data->uart, bytes[i], &record)) {
-            process_record(data, &record, now_us);
+            if (record.type == H21E_INSTALLED) {
+                j232_identity_t echoed;
+                if (data->boot_seen && data->install_retry && record.token == data->boot_count &&
+                    record.length == J232_ID_BYTES && j232_id_unpack(record.payload, &echoed) &&
+                    j232_id_equal(echoed, config->identity)) data->installed = true;
+                else ++data->protocol_errors;
+            } else if (data->installed || record.type == H21E_BOOT) {
+                process_record(data, &record, now_us);
+            }
         }
     }
 }
@@ -472,7 +483,7 @@ static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
     data->tx_due         = request->due;
     data->generation     = request->generation;
     data->tx_session     = request->meta.session != 0U ? request->meta.session : config->session;
-    data->tx_source      = request->meta.source != 0U ? request->meta.source : config->node;
+    data->tx_source      = request->meta.source != 0U ? request->meta.source : config->identity.node;
     data->tx_destination = request->meta.destination;
     if (request->meta.message_id != 0U) {
         data->tx_message_id      = request->meta.message_id;
@@ -598,6 +609,22 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
 
     (void)budget;
     poll_uart(data, config, now_us);
+
+    /* 模组重启也要重发。身份确认前不交付业务窗口，重试不依赖 PPS。 */
+    if (data->boot_seen && !data->installed) {
+        if (!data->wake_high) {
+            config->io.wake(config->io.ctx, true);
+            data->wake_high = true;
+            ++data->wake_count;
+        }
+        if (now_us >= data->install_retry && config->io.ready(config->io.ctx)) {
+            h21e_record_t request = {.type = H21E_INSTALL, .length = J232_ID_BYTES, .token = data->boot_count};
+            j232_id_pack(request.payload, config->identity);
+            if (send_record(config, &request)) data->install_retry = now_us + 200000U;
+        }
+        if (data->window_requested && now_us >= data->window_end_us) close_window(data, ETIME, now_us);
+        return now_us + HD21E_POLL_INTERVAL_US;
+    }
 
     if (data->window_requested) {
         if (now_us >= data->window_end_us) {
@@ -760,7 +787,7 @@ static const radio_ops_t s_hd21e_ops = {
 status_t hd21e_bind(radio_dev_t *dev, const hd21e_config_t *config, hd21e_data_t *data)
 {
     if (dev == NULL || config == NULL || data == NULL ||
-        config->node < 1U || config->node > HD21E_NODE_MAX ||
+        !config->identity.group || !config->identity.device || config->identity.node < 1U || config->identity.node > HD21E_NODE_MAX ||
         config->session == 0U ||
         config->io.send == NULL || config->io.read == NULL ||
         config->io.wake == NULL || config->io.ready == NULL ||

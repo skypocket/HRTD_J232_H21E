@@ -15,7 +15,7 @@
 #include "server.h"
 
 /** @brief 安装服务、连接和扫描回调后启用 SLE。 @return SDK 受理时为 true。 */
-bool server_radio_start(void);
+bool server_radio_start(j232_identity_t identity);
 
 /**
  * @brief 更新扫描及建链许可。

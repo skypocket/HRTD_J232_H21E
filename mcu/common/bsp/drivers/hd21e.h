@@ -16,6 +16,7 @@
 
 #include "device/radio.h"
 #include "h21e_wire.h"
+#include "j232_identity.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,13 +37,15 @@ typedef struct {
 /** @brief 设备实例配置。 */
 typedef struct {
     hd21e_io_t io;            /**< 板级 UART/GPIO 回调。 */
-    uint8_t node;             /**< 本机节点地址 1 至 3。 */
+    j232_identity_t identity; /**< 本次上电锁定的安装参数。 */
     uint16_t session;         /**< 本机业务会话号，非零。 */
     uint32_t boot_timeout_us; /**< 保留字段；当前 F407 初始化不等待 BOOT。 */
 } hd21e_config_t;
 
 /** @brief 设备运行状态，供调试器和无线工作单元观察。 */
 typedef struct {
+    bool installed;
+    uint64_t install_retry;
     bool boot_seen;                          /**< 收到兼容的 BOOT 报告。 */
     bool window_requested;                   /**< 已受理窗口、尚未完成。 */
     bool window_sent;                        /**< WINDOW_SET 已成功写入串口。 */

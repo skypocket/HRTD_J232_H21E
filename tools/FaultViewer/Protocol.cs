@@ -124,6 +124,7 @@ internal sealed class Wire : IDisposable
     public const uint Target = 0x4a324634;
     readonly SerialPort port;
     readonly byte node;
+    internal byte Node { get { return node; } }
     readonly ushort session;
     readonly CancellationToken cancel;
     readonly List<byte> buf = new List<byte>();
@@ -165,8 +166,7 @@ internal sealed class Wire : IDisposable
         port = shared ?? OpenPort(com, baud);
         try
         {
-            Send(Encoding.ASCII.GetBytes("data\r"));
-            Thread.Sleep(180);
+            EnterData();
         }
         catch
         {
@@ -290,7 +290,7 @@ internal sealed class Wire : IDisposable
                 }
                 if (r[1] == 0x91)
                 {
-                    if (U(r, 2) == seq && r[8] != 0 && (op >= 0x44 && op <= 0x47))
+                    if (U(r, 2) == seq && r[8] != 0 && ((op >= 0x44 && op <= 0x47) || op == 0x4d || op == 0x4e))
                         throw new InvalidDataException("Client 未能提交请求，请检查连接与独占任务。");
                     continue;
                 }
@@ -300,6 +300,7 @@ internal sealed class Wire : IDisposable
                 int code = r[28];
                 if (code != 0)
                 {
+                    if (op == 0x4e && code == 4) throw new InvalidDataException("设备身份已变化，请重新读取");
                     if (op == 0x47 && code == 4) throw new InvalidDataException("参数修订号已变化，请重新读取");
                     string[] reasons = Codec.Errors;
                     throw new InvalidDataException(code < reasons.Length ? reasons[code] : "设备拒绝请求 " + code);
@@ -314,19 +315,48 @@ internal sealed class Wire : IDisposable
         }
         throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
     }
+    internal void EnterData()
+    {
+        Send(Encoding.ASCII.GetBytes("data\r"));
+        Thread.Sleep(180);
+    }
+    internal void VerifyRestart(DeviceId expected)
+    {
+        cancel.WaitHandle.WaitOne(2200);
+        cancel.ThrowIfCancellationRequested();
+        using (var link = new Wire(port.PortName, port.BaudRate, expected.Node, cancel, null, trace, port))
+        {
+            for (int i = 0; i < 15; ++i)
+            {
+                DeviceId got = null;
+                try { got = DeviceId.Read(link, 1); }
+                catch (TimeoutException) { }
+                catch (InvalidDataException) { }
+                if (got != null)
+                {
+                    if (got.Matches(expected) && got.Revision == expected.Revision) return;
+                    throw new InvalidDataException("重启后读到其他设备或配置不符，请检查同相冲突");
+                }
+                cancel.WaitHandle.WaitOne(650);
+                cancel.ThrowIfCancellationRequested();
+            }
+        }
+        throw new TimeoutException("已收到保存回执，暂未确认重启结果。请等待建链后读取新相别。");
+    }
     internal static string ParseClientVersion(string text)
     {
         var match = System.Text.RegularExpressions.Regex.Match(
             text, @"\+STATUS:\r\nHRTD-J232 Client\r\nfw=([ -~]{1,96})\r\n(?:[^\r\n]*\r\n)*?OK\r\n");
         return match.Success ? match.Groups[1].Value.Trim() : null;
     }
-    internal string ClientVersion()
+    internal string ClientVersion() { return ClientCommand("AT+STATUS?", ParseClientVersion); }
+    internal string ClientCommand(string command, Func<string, string> parse)
     {
         try
         {
             Send(Encoding.ASCII.GetBytes("+++"));
             Thread.Sleep(80);
-            Send(Encoding.ASCII.GetBytes("AT+STATUS?\r"));
+            Send(Encoding.ASCII.GetBytes(command + "\r"));
             var clock = Stopwatch.StartNew();
             var reply = new StringBuilder();
             while (clock.ElapsedMilliseconds < 1400 && reply.Length < 16384)
@@ -337,8 +367,10 @@ internal sealed class Wire : IDisposable
                     byte[] bytes = ReadPort(port);
                     if (trace != null) trace.Record(false, bytes);
                     reply.Append(Encoding.ASCII.GetString(bytes));
-                    string version = ParseClientVersion(reply.ToString());
-                    if (version != null) return version;
+                    string text = reply.ToString();
+                    string result = parse(text);
+                    if (result != null) return result;
+                    if (text.Contains("ERROR\r\n")) return null;
                 }
                 catch (TimeoutException) { }
             }
@@ -346,8 +378,7 @@ internal sealed class Wire : IDisposable
         }
         finally
         {
-            Send(Encoding.ASCII.GetBytes("data\r"));
-            Thread.Sleep(180);
+            EnterData();
         }
     }
     internal Snapshot Monitor(int attempts) { return new Snapshot(Call(0x45, new byte[0], attempts), node); }

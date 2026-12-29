@@ -43,6 +43,8 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 
 `rf`、`param` 和 `RFTEST` 在当前验证固件中返回服务未启用。低功耗目标关闭 USART3。v0.5.0 的参数配置通过汇集侧星闪单播完成，详见[采集参数](../../DESIGN.md#采集参数)。两个参数扇区占用 0x6A000 至 0x6DFFF。
 
+v0.6.0 的 [设备身份](../../DESIGN.md#设备身份与三相配机) 单独占用 0x6E000 至 0x71FFF。MCU 启动时加载相别、组号和设备编号，并经 UART 下发给本机 H21E Server。A、B、C 共用固件。OTA 保留身份，整片擦除会丢失配置。新板默认组 1、A 相，初始编号由芯片 UID 生成。
+
 USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` 时让程序连续运行，发送 `68 65 6C 70 0D`（十六进制）。Keil Watch 可读取 `s_debug_rx_bytes`、`s_debug_rx_eol`、`s_debug_rx_errors` 和 `s_debug_rx_dropped`，分别核对有效字节、行尾、硬件错误和缓冲溢出。
 
 ## 采样与时标

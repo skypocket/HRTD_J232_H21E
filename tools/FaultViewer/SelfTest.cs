@@ -183,6 +183,7 @@ internal sealed partial class Viewer
     {
         using (var proc = Process.Start(new ProcessStartInfo(args[1]) { UseShellExecute = false, CreateNoWindow = true,
                                                                         RedirectStandardInput = true,
+                                                                        RedirectStandardError = true,
                                                                         RedirectStandardOutput = true }))
         {
             Func<byte[], byte[]> step = p =>
@@ -190,7 +191,7 @@ internal sealed partial class Viewer
                 proc.StandardInput.WriteLine(BitConverter.ToString(p).Replace("-", ""));
                 proc.StandardInput.Flush();
                 var line = proc.StandardOutput.ReadLine();
-                if (line == null) throw new IOException("模拟设备提前退出");
+                if (line == null) throw new IOException("模拟设备提前退出 " + proc.StandardError.ReadToEnd());
                 var data = new byte[line.Length / 2];
                 for (int j = 0; j < data.Length; j++)
                     data[j] = Convert.ToByte(line.Substring(2 * j, 2), 16);
@@ -239,9 +240,34 @@ internal sealed partial class Viewer
                 string mismatch = "";
                 if (w.Echo(new byte[] { 42 }, 1, (i, t) => mismatch = t) != 0 || !mismatch.Contains("首个差异偏移 0"))
                     return 5;
+                if (DeviceId.ParseGroup("+GROUP:31,1,2,0\r\nOK\r\n") != "31,1,2,0" ||
+                    DeviceId.ParseGroup("+GROUP:31,1,2,0\r\n") != null) return 20;
+                var initial = DeviceId.Read(w);
+                var peers = new ushort[] { 1, initial.Device, 100, 0 };
+                try
+                {
+                    initial.CheckPeers(peers, new DeviceId(2, 1, 302, 0));
+                    return 21;
+                }
+                catch (InvalidDataException) { }
+                var moved = initial.Save(w, new DeviceId(2, 1000, 502, 0));
+                using (var b = new Wire("", 0, 2, CancellationToken.None, step, log))
+                {
+                    var second = DeviceId.Read(b);
+                    if (!second.Matches(moved) || b.Monitor(1).Node != 2) return 22;
+                    moved = second.Save(b, new DeviceId(3, 1000, 65535, 0));
+                }
+                using (var c = new Wire("", 0, 3, CancellationToken.None, step, log))
+                {
+                    if (!DeviceId.Read(c).Matches(moved) || c.Monitor(1).Node != 3) return 23;
+                    moved = moved.Save(c, new DeviceId(1, 65535, 3201, 0));
+                }
+                if (!DeviceId.Read(w).Matches(moved)) return 24;
                 if (args.Length == 3)
                     w.Upgrade(File.ReadAllBytes(args[2]), (i, s) =>
                                                           {});
+                var post = DeviceId.Read(w);
+                if (!post.Matches(moved) || post.Revision != moved.Revision) return 25;
                 var plan = new BenchPlan(128, 10000, 0, 0, "simulation");
                 var stats = Bench.Run(w, plan, log.Folder, CancellationToken.None,
                                       (i, t, x) =>
@@ -254,7 +280,7 @@ internal sealed partial class Viewer
                 log.Stop();
                 var csv = File.ReadAllText(Path.Combine(log.Folder, "traffic.csv"));
                 foreach (string marker in new[] { "ECHO 回环 应答", "CRC 错误", "未获有效回复", "GRANT", "READ 读块",
-                                                  "CLOSE" })
+                                                  "CLOSE", "ID_SET 保存身份 应答" })
                     if (!csv.Contains(marker)) throw new Exception("缺少 " + marker);
             }
             proc.StandardInput.Close();
