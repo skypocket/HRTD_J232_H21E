@@ -463,6 +463,10 @@ internal sealed partial class Viewer : Form
                                                {});
                             if (wave.Id != 23 || wave.Read(0, 7679) != 3583 || wave.Read(4, 511) != 2047) return 3;
                             CheckWave(wave, log.Folder);
+                            var snapshot = w.Monitor(1);
+                            if (!snapshot.Valid || snapshot.Frames != 123456 || snapshot.Values[4] != 2004 ||
+                                snapshot.MainHz != 1000000 || snapshot.AuxHz != 12800 ||
+                                snapshot.Mcu != "MCU-test" || snapshot.Server != "SLE-test") return 6;
                             string mismatch = "";
                             if (w.Echo(new byte[] { 42 }, 1, (i, t) => mismatch = t) != 0 ||
                                 !mismatch.Contains("首个差异偏移 0")) return 5;

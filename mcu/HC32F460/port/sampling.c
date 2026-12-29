@@ -159,6 +159,22 @@ static void capture_aux(uint64_t now)
     s_aux_valid = true;
 }
 
+/** @brief 读取主环最新发布点和 DMA2 最近完成的整帧，不改变录波状态。
+ * @param[out] values 至少五个半字。 @return DMA 游标与采样时间一致且复制有效。 */
+bool sampling_preview(uint16_t values[5])
+{
+    if (!s_active || !values || !s_state.frames || !sampling_read(s_state.epoch, s_state.frames - 1U, values)) return false;
+    const uint64_t now = sampling_now_us() * TICKS_PER_US;
+    if (now < s_aux_start + 2U * AUX_TICKS) return false;
+    const uint32_t cursor = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
+    const uint32_t expected = (uint32_t)((now - s_aux_start) / AUX_TICKS);
+    if (cursor > AUX_RING || ((expected + 1U - cursor) & (AUX_RING - 1U)) > 2U) return false;
+    const uint32_t row = (cursor - 1U) & (AUX_RING - 1U);
+    for (uint32_t i = 0U; i < AUX_CHANNELS; ++i) values[i + 1U] = s_aux[row][i];
+    return sampling_now_us() * TICKS_PER_US - now < AUX_TICKS &&
+           DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) == RESET;
+}
+
 /** @brief 按捕获时间匹配四路快照。 @param[in] tick 故障硬件时刻。 @return 主循环借用的交织样本或空指针。 */
 const uint16_t *sampling_aux_record(uint64_t tick)
 {

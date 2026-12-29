@@ -61,6 +61,9 @@ typedef struct {
  */
 void sampling_init(void);
 
+/** @brief 主循环读取五路趋势点。 @param[out] values 主通道和四路辅通道。 @return 两个环均有近期数据。 */
+bool sampling_preview(uint16_t values[5]);
+
 /** @brief 主循环取最近故障的 ADC2 交织快照。 @param[in] tick 对应故障捕获时刻。 @return 未完成或已失效时为空，借用至下轮采样服务。 */
 const uint16_t *sampling_aux_record(uint64_t tick);
 

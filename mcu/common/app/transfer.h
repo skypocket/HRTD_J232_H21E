@@ -18,6 +18,7 @@ typedef struct {
     const bench_record_t *wave; /**< 当前主录波，主循环只读。 */
     const uint16_t *aux;        /**< 同次故障的 ADC2 快照或空。 */
     uint32_t rate;              /**< 主通道每秒样本数。 */
+    void (*monitor)(uint8_t *out); /**< 主线程按需生成 128 字节诊断，未实现时为空。 */
 } transfer_source_t;
 /** @brief 单节点主循环处理已校验的业务命令，先检查授权再读取样本。
  * @param[in,out] state 由调用方零初始化。 @param[in] src 本轮快照，借用至返回。

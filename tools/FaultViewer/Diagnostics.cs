@@ -60,7 +60,7 @@ internal static class Codec
     static readonly Dictionary<int, string> ops = new Dictionary<int, string> {
         { 0x01, "ACK" },          { 0x10, "FAULT" },          { 0x11, "STATUS" },         { 0x23, "VERSION_GET" },
         { 0x24, "VERSION_INFO" }, { 0x40, "OFFER 查询录波" }, { 0x41, "GRANT 授权" },     { 0x42, "READ 读块" },
-        { 0x43, "CLOSE 关闭" },   { 0x44, "ECHO 回环" },      { 0x48, "BEGIN 开始升级" }, { 0x49, "WRITE 写块" },
+        { 0x43, "CLOSE 关闭" },   { 0x44, "ECHO 回环" }, { 0x45, "MONITOR 诊断" },      { 0x48, "BEGIN 开始升级" }, { 0x49, "WRITE 写块" },
         { 0x4a, "SEAL 校验" },    { 0x4b, "RESET 提交复位" }, { 0x4c, "INFO 升级状态" },  { 0x70, "PPS_ARM" }
     };
     internal static bool Known(byte type) { return types.ContainsKey(type); }
@@ -119,6 +119,9 @@ internal static class Codec
             s.AppendFormat("\r\n结果={0} {1}", code, code < Errors.Length ? Errors[code] : "未知");
             if (code != 0) return s.ToString();
         }
+        if (op == 0x45 && resp && n == 128)
+            s.AppendFormat("\r\n版本={0}   节点={1}   标志={2:X2}   采样帧={3}   重启={4}   捕获丢失={5}   故障={6}   PPS={7}",
+                           a[k], a[k+1], a[k+2], Wire.U(a,k+8), Wire.U(a,k+16), Wire.U(a,k+20), Wire.U(a,k+24), Wire.U(a,k+28));
         if (op == 0x44) s.AppendFormat("\r\n载荷 {0} B   {1}   {2}", n, Hex(Bytes(a, k, n)), Text(Bytes(a, k, n)));
         if (op == 0x40 && resp && n == 36)
             s.AppendFormat("   记录={0}   ADC1={1} Hz × {2}   ADC2={3} Hz × {4}   tick={5}", Wire.U(a, k),

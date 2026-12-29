@@ -618,9 +618,10 @@ static status_t feed_data_record(hd21e_client_t *ctx, const h21e_record_t *reque
         if (now_us >= ctx->transfer_until) ctx->transfer_node = 0U;
         const bool same            = ctx->transfer_node == node && ctx->transfer_session == session && id == ctx->transfer_id;
         const bool opening         = (op == J232_GRANT && len == 12U) || (op == J232_BEGIN && len == 16U);
-        const bool echo            = op == J232_ECHO && len > 0U && len <= J232_BLOCK && !ctx->transfer_node;
-        const bool query           = echo || ((op == J232_OFFER || op == J232_INFO) && len == 0U);
-        const bool permitted       = query || (op != J232_ECHO && id != 0U && (same || (opening && !ctx->transfer_node)));
+        const bool probe           = op == J232_ECHO || op == J232_MONITOR;
+        const bool valid           = op == J232_ECHO ? (len > 0U && len <= J232_BLOCK) : len == 0U;
+        const bool query           = (probe && valid && !ctx->transfer_node) || ((op == J232_OFFER || op == J232_INFO) && len == 0U);
+        const bool permitted       = query || (!probe && id != 0U && (same || (opening && !ctx->transfer_node)));
         h21e_send_outcome_t result = H21E_SEND_REJECTED;
         if (permitted && node >= 1U && node <= HD21E_CLIENT_PEER_DEPTH && session &&
             request->length == H21E_TX_HEADER + 12U + len && j232_read_le16(request->payload + 10) == 12U + len) {

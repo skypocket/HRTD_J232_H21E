@@ -24,6 +24,20 @@ static uint32_t s_seq;
 static uint32_t s_interrupt;
 static int s_mode;
 
+/** @brief 提供已知相别、计数和五路原码以核对上位机解析。 @param[out] out 诊断区。 */
+static void mock_monitor(uint8_t *out)
+{
+    memset(out, 0, J232_MONITOR_LEN);
+    out[0] = out[1] = 1U;
+    out[2] = 15U;
+    j232_write_le32(out + 8, 123456U);
+    j232_write_le32(out + 44, 1000000U);
+    j232_write_le32(out + 48, 12800U);
+    for (unsigned i = 0; i < 5U; ++i) j232_write_le16(out + 52U + 2U * i, (uint16_t)(2000U + i));
+    memcpy(out + 64, "MCU-test", 8);
+    memcpy(out + 96, "SLE-test", 8);
+}
+
 /** @brief 模拟扇区擦除和指定地址的中断。 @param[in] address 扇区地址。 @return 模拟操作成功。 */
 bool test_erase(uint32_t address)
 {
@@ -60,13 +74,16 @@ static bool up(void *ctx, const uint8_t *data, size_t n)
 /** @brief 覆盖禁止越权、失效记录、任务过期和无效镜像。 */
 static void branch_tests(void)
 {
-    const transfer_source_t src = {&s_wave, s_aux, 1000000U};
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor};
     transfer_t state            = {0};
     uint8_t p[16]               = {0};
     uint8_t reply[160]          = {0};
     business_message_t m        = {.transaction = 1, .counter = 1, .opcode = J232_READ, .body = p, .length = 12};
-    m.opcode = J232_ECHO;
+    m.opcode = J232_MONITOR;
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_INVALID);
     m.length = 0U;
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 129 && reply[0] == 0 && reply[3] == 15);
+    m.opcode = J232_ECHO;
     assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_INVALID);
     m.length = J232_BLOCK + 1U;
     assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_INVALID);
@@ -131,7 +148,7 @@ static void exchange(void)
     business_message_t msg = {0};
     const uint8_t *p       = s_down.payload;
     assert(business_message_parse(p + 8U, j232_read_le16(p + 6), &msg));
-    const transfer_source_t src = {&s_wave, s_aux, 1000000U};
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor};
     uint8_t result[160]         = {0};
     const uint16_t n            = transfer_handle(&s_state, &src, j232_read_le16(p), s_now, &msg, result);
     /* 单字节用例模拟设备回错数据但 CRC 正确，主机必须独立核对返回正文。 */

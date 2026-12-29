@@ -68,6 +68,30 @@ internal sealed class Wave
     }
 }
 
+internal sealed class Snapshot
+{
+    internal readonly byte Node, Flags, Reason;
+    internal readonly uint Seconds, Frames, Epoch, Restarts, Lost, Faults, Pps, TxErrors, Overruns, ProtocolErrors, MainHz, AuxHz;
+    internal readonly int[] Values = new int[5];
+    internal readonly string Mcu, Server;
+    internal bool Valid { get { return (Flags & 4) != 0; } }
+    internal Snapshot(byte[] a, byte expected)
+    {
+        if (a.Length != 128 || a[0] != 1 || a[1] != expected || expected < 1 || expected > 3)
+            throw new InvalidDataException("设备诊断版本、长度或相别错误");
+        Node = a[1]; Flags = a[2]; Reason = a[3];
+        Seconds = Wire.U(a, 4); Frames = Wire.U(a, 8); Epoch = Wire.U(a, 12); Restarts = Wire.U(a, 16);
+        Lost = Wire.U(a, 20); Faults = Wire.U(a, 24); Pps = Wire.U(a, 28); TxErrors = Wire.U(a, 32);
+        Overruns = Wire.U(a, 36); ProtocolErrors = Wire.U(a, 40); MainHz = Wire.U(a, 44); AuxHz = Wire.U(a, 48);
+        for (int i = 0; i < 5; ++i)
+        {
+            Values[i] = BitConverter.ToUInt16(a, 52 + 2 * i);
+            if (Valid && Values[i] > 4095) throw new InvalidDataException("ADC 原码超出 12 位");
+        }
+        Mcu = Encoding.ASCII.GetString(a, 64, 32).TrimEnd('\0');
+        Server = Encoding.ASCII.GetString(a, 96, 32).TrimEnd('\0');
+    }
+}
 internal sealed class Wire : IDisposable
 {
     public const uint Target = 0x4a324634;
@@ -245,6 +269,10 @@ internal sealed class Wire : IDisposable
                     string.Format("0x{0:X2} 事务 {1} 未获有效回复   第 {2}/{3} 次", op, seq, retry + 1, attempts));
         }
         throw new TimeoutException("未收到节点回复。检查相别、串口、SLE 连接和接收窗口。");
+    }
+    internal Snapshot Monitor(int attempts)
+    {
+        return new Snapshot(Call(0x45, new byte[0], attempts), node);
     }
     public int Echo(byte[] payload, int count, Action<int, string> show)
     {

@@ -13,6 +13,7 @@
 #include "j232_transfer.h"
 #ifdef HC32F460
 #include "transfer.h"
+#include "hrtd_j232_version.h"
 #include "update.h"
 #endif
 #include "j232_endian.h"
@@ -577,12 +578,44 @@ static bool hold_window(uint64_t now)
     return radio_io_window(&s_io, now, s_stream_window, HD21E_CONNECT_RX | HD21E_CONNECT_TX) == OK;
 }
 
+/** @brief 主循环按需生成诊断，不操作授权、故障缓存和采样定时器。
+ * @param[out] out 固定 128 字节，字段布局见 DESIGN.md。 */
+static void monitor_snapshot(uint8_t *out)
+{
+    sampling_state_t state = {0};
+    hd21e_f407_status_t rf = {0};
+    uint16_t values[5] = {0};
+    sampling_get_state(&state);
+    hd21e_f407_get_status(&rf);
+    memset(out, 0, J232_MONITOR_LEN);
+    out[0] = 1U;
+    out[1] = ACQ_NODE;
+    out[2] = rf.link_up ? 1U : 0U;
+    out[3] = (uint8_t)state.restart_reason;
+#if CONFIG_TEST_WIRED_PPS
+    if (s_wired_slots.time_valid) out[2] |= 2U;
+#endif
+#if ACQ_OTA
+    out[2] |= 8U;
+#endif
+    if (sampling_preview(values)) {
+        out[2] |= 4U;
+        for (uint32_t i = 0U; i < 5U; ++i) j232_write_le16(out + 52U + 2U * i, values[i]);
+    }
+    const uint32_t counters[] = {(uint32_t)(sampling_now_us() / 1000000U), state.frames, state.epoch, state.restarts,
+        state.capture_lost, state.fault_count, state.pps_count, rf.tx_errors, rf.rx_overruns, rf.protocol_errors,
+        ACQ_ADC_RATE_HZ, ACQ_AUX_RATE_HZ};
+    for (uint32_t i = 0U; i < sizeof(counters) / sizeof(counters[0]); ++i) j232_write_le32(out + 4U + 4U * i, counters[i]);
+    memcpy(out + 64U, HRTD_J232_FW_VERSION, sizeof(HRTD_J232_FW_VERSION) - 1U);
+    if (rf.srv_radio_seen) memcpy(out + 96U, rf.srv_radio.build_id, 32U);
+}
+
 /** @brief 共用故障申请与命令应答，发送池在函数返回前复制整帧。
  * @param[in] m 本轮业务。 @param[in] session 汇集会话。 @param[in] seq 非零上行序号。
  * @param[in] now 当前微秒。 @return 回复入队成功。 */
 static bool transfer_reply(const business_message_t *m, uint16_t session, uint32_t seq, uint64_t now)
 {
-    const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ};
+    const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ, .monitor = monitor_snapshot};
     uint8_t body[160]                   = {0};
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
