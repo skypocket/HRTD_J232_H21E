@@ -33,7 +33,7 @@ HC32F460 应用 v0.7.9、工作台 v0.7.4、引导器 v0.7.0 配套 H21E Server 
 | 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
 | Windows 星闪联调工作台 | [Visual Studio 工程](tools/FaultViewer/J232Viewer.sln) 和 [操作说明](DESIGN.md#windows-上位机) | 运行 `pwsh -File tools/FaultViewer/build.ps1`。支持五路监测、串口透传、压力测试、双速录波、频谱、[采集参数](DESIGN.md#采集参数)、[PM9817D 功耗报表](DESIGN.md#功耗测试)和 MCU 升级 |
 | 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1) | 首次有线写入合并镜像，后续无线升级仅选 `OTA_App.bin` |
-| 选择 MCU 运行档 | [1 MS/s 长测](DESIGN.md#1-mss-长测与复触发实测2026-12-30) · [功耗对照](DESIGN.md#调试连接的影响与建议) | 64 MHz 常规档 76 轮通过，外晶振与 HRC、PLL、六档 ADC 测量见设计文档 |
+| 选择 MCU 运行档 | [1 MS/s 长测](DESIGN.md#缓存浅睡与上传复测) · [无调试会话功耗](DESIGN.md#关闭-swd-会话后的电流) · [分项对照](DESIGN.md#调试连接的影响与建议) | 32 和 64 MHz 缓存浅睡各通过 76 轮，每分钟上传一条平均 7.083 和 8.783 mA |
 | 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
 
 Keil 固件输出到 `mcu/HC32F460/MDK-ARM/output/<目标名>/`，EIDE 输出到 `build/eide/`。构建前核对目标宏，尤其是 `ACQ_LOW_POWER`、`ACQ_SYSCLK_MHZ` 和 `ACQ_ADC_RATE_HZ`。历史记录中的参数只适用于对应测试。新检出后需要从同版 HiSpark SDK 补齐两端各自的 `sdk/tools/bin/compiler/`。
