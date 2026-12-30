@@ -153,6 +153,12 @@ static void clock_init(void)
 #endif
     LL_PERIPH_WE(LL_PERIPH_ALL);
     SRAM_SetWaitCycle(SRAM_SRAM_ALL, SRAM_WAIT_CYCLE1, SRAM_WAIT_CYCLE1);
+#if defined(ACQ_DMA_FAST_RAM)
+    /* RM Rev1.71 表 8-1。只缩短 DMA 描述符所在 SRAM1/2 的访问等待，SRAM3 仍为 1。 */
+    _Static_assert(ACQ_SYSCLK_MHZ == 32 && ACQ_BENCH_IDLE, "SRAM12 timing is qualified on the 32 MHz idle bench");
+    SRAM_SetWaitCycle(SRAM_SRAM12, SRAM_WAIT_CYCLE0, SRAM_WAIT_CYCLE0);
+    if (CM_SRAMC->WTCR & (SRAMC_WTCR_SRAM12_RWT | SRAMC_WTCR_SRAM12_WWT)) Error_Handler();
+#endif
     if (EFM_SetWaitCycle(EFM_WAIT_CYCLE3) != LL_OK) {
         Error_Handler();
     }

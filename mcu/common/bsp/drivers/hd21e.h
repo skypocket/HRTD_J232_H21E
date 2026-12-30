@@ -85,6 +85,14 @@ typedef struct {
     uint32_t link_up_count;                  /**< LINK_STATE 报告在线次数。 */
     bool link_up;                            /**< 模组最近一次 LINK_STATE 报告的建链状态。 */
     uint32_t wake_count;                     /**< WAKE 拉高次数。 */
+    uint64_t tx_retry_us; /**< 下次可重送的最早时刻。 */
+    uint32_t tx_first_window;
+    uint8_t tx_retries_left;
+    uint32_t tx_retries; /**< 已实际写入串口的读块补发次数。 */
+    uint32_t tx_no_result; /**< 已写串口但等待回执超时。 */
+    uint32_t tx_not_sent;  /**< 截止时尚未发给模组。 */
+    uint32_t tx_rejected;  /**< 模组明确拒绝整帧。 */
+    uint32_t tx_partial;   /**< 模组仅提交部分分片。 */
     uint32_t tx_errors;                      /**< 发送失败或超时次数。 */
     uint32_t rx_overruns;                    /**< 模组报告接收溢出次数。 */
     uint32_t protocol_errors;                /**< 非法或未知记录次数。 */

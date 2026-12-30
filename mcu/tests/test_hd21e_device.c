@@ -340,6 +340,96 @@ int main(void)
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(data.window_active && data.window_end_us == retry.end_us);
 
+    /* 只读块应答允许有限的模组回执补发。重发必须保持原帧和截止时刻。 */
+    while (radio_take_event(&dev, &event) == OK) {}
+    request.meta.retry_without_result = true;
+    request.token = 0x2345U;
+    request.due.not_before_us = s_io.now_us;
+    request.due.finish_by_us = s_io.now_us + 180000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    assert(radio_step(&dev, s_io.now_us, 4U) <= s_io.now_us + 32000U);
+    assert(decode_last_sent(&sent) && sent.type == H21E_DATA_TX && sent.token == request.token);
+    uint8_t original[512];
+    size_t length = s_io.tx_length;
+    memcpy(original, s_io.tx, length);
+    s_io.tx_length = 0;
+    s_io.now_us += 31999U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    (void)radio_step(&dev, ++s_io.now_us, 4U);
+    assert(s_io.tx_length == length && !memcmp(original, s_io.tx, length));
+    s_io.tx_length = 0;
+    s_io.now_us += 48000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(s_io.tx_length == length && !memcmp(original, s_io.tx, length));
+    s_io.tx_length = 0;
+    s_io.now_us += 65000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    result.token = request.token;
+    inject(&result);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(radio_take_event(&dev, &event) == OK && event.kind == RADIO_EVENT_TX_DONE && event.status == OK);
+    assert(radio_take_event(&dev, &event) != OK);
+
+    /* 普通请求不能补发。 */
+    request.meta.retry_without_result = false;
+    ++request.token;
+    request.due.not_before_us = s_io.now_us;
+    request.due.finish_by_us = s_io.now_us + 90000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    s_io.tx_length = 0;
+    s_io.now_us += 50000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    s_io.now_us += 40001U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(radio_take_event(&dev, &event) == OK && event.status == ETIME);
+    assert(!s_io.tx_length && data.tx_no_result == 1U && data.tx_retries == 2U);
+
+    /* 明确失败立即结束。即使允许重发，临近原截止时也不再发起。 */
+    for (unsigned stage = 0U; stage <= 1U; ++stage) {
+        ++request.token;
+        request.due.not_before_us = s_io.now_us;
+        request.due.finish_by_us = s_io.now_us + 36000U;
+        assert(radio_submit_tx(&dev, &request) == OK);
+        (void)radio_step(&dev, s_io.now_us, 4U);
+        assert(s_io.tx_length);
+        s_io.tx_length = 0;
+        s_io.now_us += 32000U;
+        (void)radio_step(&dev, s_io.now_us, 4U);
+        assert(!s_io.tx_length);
+        h21e_record_t failure = result;
+        failure.token = request.token;
+        failure.payload[0] = 1U;
+        failure.payload[1] = (uint8_t)stage;
+        inject(&failure);
+        (void)radio_step(&dev, s_io.now_us, 4U);
+        assert(radio_take_event(&dev, &event) == OK && event.status == EIO);
+        assert(!data.tx_pending && !s_io.tx_length);
+    }
+    assert(data.tx_rejected == 1U && data.tx_partial == 1U);
+
+    /* 迟到的旧令牌不能取代新任务的回执，连接变化必须阻止旧任务补发。 */
+    request.meta.retry_without_result = true;
+    ++request.token;
+    request.due.not_before_us = s_io.now_us;
+    request.due.finish_by_us = s_io.now_us + 80000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(s_io.tx_length);
+    s_io.tx_length = 0;
+    inject(&result);
+    const h21e_record_t disconnected = {.type = H21E_LINK_STATE, .length = 6U};
+    inject(&disconnected);
+    s_io.now_us += 35000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.tx_pending && !s_io.tx_length && data.tx_retries == 2U);
+    s_io.now_us += 45001U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!data.tx_pending && !s_io.tx_length && data.tx_no_result == 2U);
+
     assert(radio_stop(&dev, s_io.now_us + 1000U) == OK);
     assert(!s_io.wake);
     return 0;

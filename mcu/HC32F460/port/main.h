@@ -16,9 +16,9 @@
 #ifndef ACQ_BENCH_IDLE
 #define ACQ_BENCH_IDLE 0
 #endif
-#if ACQ_BENCH_IDLE && ((ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 32) || ACQ_ADC_RATE_HZ != 1000000 || \
+#if ACQ_BENCH_IDLE && ((ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 64) || ACQ_ADC_RATE_HZ != 1000000 || \
                        !ACQ_BENCH_CACHE || ACQ_LOW_POWER || ACQ_OTA || ACQ_BENCH_BOOST)
-#error "Idle is for the fixed 16/32 MHz cached 1 MS/s Debug bench only"
+#error "Idle is for the fixed 16/32/64 MHz cached 1 MS/s Debug bench only"
 #endif
 #ifndef ACQ_BENCH_BOOST
 #define ACQ_BENCH_BOOST 0

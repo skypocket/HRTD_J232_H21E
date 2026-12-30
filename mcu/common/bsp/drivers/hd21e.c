@@ -19,6 +19,9 @@
 enum {
     HD21E_WINDOW_MAX_US    = 10000000U,
     HD21E_WINDOW_RETRY_US  = 50000U,
+    HD21E_FIRST_RETRY_US   = 32000U,
+    HD21E_NEXT_RETRY_US    = 48000U,
+    HD21E_RETRY_GUARD_US   = 6000U,
     HD21E_POLL_BYTES       = 64U,
     HD21E_POLL_INTERVAL_US = 1000U,
     HD21E_READY_SCAN       = 1U,
@@ -202,6 +205,7 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
             break;
         case H21E_LINK_STATE:
             if (record->length == 6U && record->payload[0] <= 1U) {
+                data->tx_retries_left = 0U; /* 链路变化后不向新连接补发旧任务。 */
                 data->link_up = record->payload[0] == 1U;
                 data->link_up_count += data->link_up ? 1U : 0U;
             }
@@ -254,6 +258,8 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                 data->tx_pending = false;
                 data->tx_sent    = false;
                 if (status != OK) {
+                    if (record->payload[1] == H21E_TX_LOCAL) ++data->tx_rejected;
+                    else ++data->tx_partial;
                     ++data->tx_errors;
                 }
             }
@@ -482,6 +488,7 @@ static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
     data->tx_token       = request->token;
     data->tx_generation  = request->generation;
     data->tx_due         = request->due;
+    data->tx_retries_left = request->meta.retry_without_result ? 2U : 0U;
     data->generation     = request->generation;
     data->tx_session     = request->meta.session != 0U ? request->meta.session : config->session;
     data->tx_source      = request->meta.source != 0U ? request->meta.source : config->identity.node;
@@ -676,9 +683,15 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
     }
 
     if (data->tx_pending) {
+        const bool retry = data->tx_sent && data->tx_retries_left && now_us >= data->tx_retry_us &&
+                           data->window_id == data->tx_first_window &&
+                           now_us + HD21E_RETRY_GUARD_US <= data->tx_due.finish_by_us &&
+                           now_us + HD21E_RETRY_GUARD_US < data->window_end_us;
         if (now_us > data->tx_due.finish_by_us) {
+            if (data->tx_sent) ++data->tx_no_result;
+            else ++data->tx_not_sent;
             abort_tx(data, ETIME, now_us);
-        } else if (!data->tx_sent && data->window_active && data->window_sent &&
+        } else if ((!data->tx_sent || retry) && data->window_active && data->window_sent &&
                    (data->window_ready & HD21E_READY_TX) != 0U &&
                    now_us >= data->tx_due.not_before_us && config->io.ready(config->io.ctx)) {
             h21e_record_t record = {
@@ -697,7 +710,16 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
             record.payload[11] = (uint8_t)(data->tx_length >> 8U);
             memcpy(record.payload + H21E_TX_HEADER, data->tx_message, data->tx_length);
             if (send_record(config, &record)) {
-                data->tx_sent = true;
+                /* 同一令牌、消息号、窗口及内容，任意一次匹配回执即结束。 */
+                if (data->tx_sent) {
+                    --data->tx_retries_left;
+                    ++data->tx_retries;
+                    data->tx_retry_us = now_us + HD21E_NEXT_RETRY_US;
+                } else {
+                    data->tx_first_window = data->window_id;
+                    data->tx_retry_us = now_us + HD21E_FIRST_RETRY_US;
+                    data->tx_sent = true;
+                }
             }
         }
     }
@@ -719,6 +741,11 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
 
     if (data->tx_pending && data->tx_due.finish_by_us < deadline) {
         deadline = data->tx_due.finish_by_us;
+    }
+    if (data->tx_pending && data->tx_sent && data->tx_retries_left &&
+        data->window_active && data->window_id == data->tx_first_window) {
+        const uint64_t next = data->tx_retry_us > now_us ? data->tx_retry_us : now_us + HD21E_POLL_INTERVAL_US;
+        if (next < deadline) deadline = next;
     }
 
     return deadline;

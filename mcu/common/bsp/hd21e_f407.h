@@ -67,6 +67,11 @@ typedef struct {
     uint16_t tx_session;         /**< 当前业务会话号。 */
     uint16_t tx_message_id;      /**< 当前业务消息号。 */
     uint16_t tx_length;          /**< 当前业务正文长度。 */
+    uint32_t tx_retries;
+    uint32_t tx_no_result;
+    uint32_t tx_not_sent;
+    uint32_t tx_rejected;
+    uint32_t tx_partial;
     uint32_t tx_errors;          /**< 发送失败或超时次数。 */
     uint32_t rx_overruns;        /**< 模组接收溢出次数。 */
     uint32_t protocol_errors;    /**< 非法或未知记录次数。 */

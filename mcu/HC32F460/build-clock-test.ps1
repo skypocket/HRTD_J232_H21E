@@ -6,9 +6,14 @@ param(
     [switch]$Cache,
     [switch]$Boost,
     [switch]$Idle,
+    [switch]$DmaStress,
+    [switch]$ReferenceWait,
     [switch]$PowerMatrix
 )
 $ErrorActionPreference = 'Stop'
+if (($DmaStress -or $ReferenceWait) -and (!$Idle -or $MHz.Count -ne 1 -or $MHz[0] -ne 32)) {
+    throw 'DMA comparison requires -MHz 32 -Idle'
+}
 if ($PowerMatrix) {
     if ($Idle -or $Boost -or $Cache -or $MHz.Count -ne 1 -or $MHz[0] -ne 64) {
         throw 'PowerMatrix requires -MHz 64 and no other clock options'
@@ -16,8 +21,8 @@ if ($PowerMatrix) {
 }
 if ($Idle) {
     if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(32) }
-    if ($Boost -or $AdcHz -ne 1000000 -or ($MHz | Where-Object { $_ -notin 16,32 })) {
-        throw 'Idle requires 16/32 MHz, 1 MS/s and no clock switching'
+    if ($Boost -or $AdcHz -ne 1000000 -or ($MHz | Where-Object { $_ -notin 16,32,64 })) {
+        throw 'Idle requires 16/32/64 MHz, 1 MS/s and no clock switching'
     }
     $Cache = $true
 }
@@ -39,6 +44,8 @@ foreach ($rate in $MHz) {
     if ($Cache) { $name += "_Cache" }
     if ($Boost) { $name += "_Boost" }
     if ($Idle) { $name += "_Idle" }
+    if ($DmaStress) { $name += "_Stress" }
+    if ($ReferenceWait) { $name += "_ReferenceWait" }
     if ($PowerMatrix) { $name += "_Matrix" }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
@@ -53,6 +60,8 @@ foreach ($rate in $MHz) {
     if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
     if ($Boost) { $cc.Define += ",ACQ_BENCH_BOOST=1" }
     if ($Idle) { $cc.Define += ",ACQ_BENCH_IDLE=1" }
+    if ($DmaStress) { $cc.Define += ",ACQ_DMA_STRESS=1" }
+    if ($Idle -and $rate -eq 32 -and !$ReferenceWait) { $cc.Define += ",ACQ_DMA_FAST_RAM=1" }
     if ($PowerMatrix) { $cc.Define += ",ACQ_POWER_MATRIX=1" }
     [void]$targets.AppendChild($target)
 }

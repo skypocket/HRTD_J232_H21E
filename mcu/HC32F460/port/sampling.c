@@ -19,8 +19,17 @@ enum {
 static volatile sampling_state_t s_state; /**< 捕获 ISR 与任务共享的时标及采样纪元。 */
 static volatile uint64_t s_overflow;      /**< TMR6_2 已处理的 16 位溢出高位。 */
 #if ACQ_ADC_FAST
-/* 直接写 SRAM 中的录波环。链指针回到自身，每圈结束后等待下一次 EOCA。 */
-static stc_dma_llp_descriptor_t s_reload __attribute__((section(".bss.acq_dma"), aligned(32)));
+/* 压测只改变重装频率，不改变样本地址、触发速率或环容量。 */
+#if defined(ACQ_DMA_STRESS)
+#if !ACQ_BENCH_IDLE || ACQ_SYSCLK_MHZ != 32
+#error "DMA stress is only for 32 MHz idle bench"
+#endif
+enum { DMA_SEGMENTS = 48U };
+#else
+enum { DMA_SEGMENTS = 1U };
+#endif
+_Static_assert(RING_FRAMES % DMA_SEGMENTS == 0, "whole DMA segments");
+static stc_dma_llp_descriptor_t s_reload[DMA_SEGMENTS] __attribute__((section(".bss.acq_dma"), aligned(32)));
 static volatile uint16_t s_ring[RING_FRAMES] __attribute__((aligned(4)));
 _Static_assert(RING_FRAMES <= 65535U, "DMA count exceeds 16 bits");
 #else
@@ -273,6 +282,20 @@ const uint16_t *sampling_aux_record(uint64_t tick)
     return s_aux_valid && s_aux_tick == tick ? s_aux_saved : NULL;
 }
 
+/* 只屏蔽错误中断，保留硬件错误标志给主循环原有的停采与缺口处理。 */
+static void adc_dma_error_irq(void)
+{
+    const uint32_t dest = CM_DMA1->MONDAR0;
+    s_state.dma_left = CM_DMA1->MONDTCTL0 >> DMA_DTCTL_CNT_POS;
+    s_state.dma_flags = CM_DMA1->INTSTAT0;
+#if ACQ_ADC_FAST
+    s_state.dma_position = (dest - (uint32_t)s_ring) / sizeof(s_ring[0]);
+#else
+    s_state.dma_position = (dest - (uint32_t)s_dma) / sizeof(s_dma[0]);
+#endif
+    DMA_ErrIntCmd(CM_DMA1, DMA_INT_TRANS_ERR_CH0 | DMA_INT_REQ_ERR_CH0, DISABLE);
+}
+
 /** @brief 配置 TMR6 硬件触发、ADC1 单次转换、DMA 请求和两路硬件捕获。 */
 void sampling_init(void)
 {
@@ -280,6 +303,7 @@ void sampling_init(void)
     FCG_Fcg2PeriphClockCmd(FCG2_PERIPH_TMR6_1 | FCG2_PERIPH_TMR6_2 | FCG2_PERIPH_TMR6_3, ENABLE);
     FCG_Fcg3PeriphClockCmd(FCG3_PERIPH_ADC1 | FCG3_PERIPH_ADC2, ENABLE);
     DMA_Cmd(CM_DMA1, ENABLE);
+    bind_irq(INT006_IRQn, INT_SRC_DMA1_ERR, adc_dma_error_irq);
     DMA_Cmd(CM_DMA2, ENABLE);
     GPIO_AnalogCmd(GPIO_PORT_A, GPIO_PIN_04 | GPIO_PIN_05 | GPIO_PIN_06 | GPIO_PIN_07, ENABLE);
     GPIO_AnalogCmd(GPIO_PORT_A, GPIO_PIN_01, ENABLE);
@@ -379,11 +403,13 @@ static void stop_acquisition(uint64_t now, sampling_restart_t reason)
 static bool arm_acquisition(uint64_t start)
 {
     if (!arm_aux()) return false;
+    NVIC_ClearPendingIRQ(INT006_IRQn);
+    DMA_ErrIntCmd(CM_DMA1, DMA_INT_TRANS_ERR_CH0 | DMA_INT_REQ_ERR_CH0, ENABLE);
     const stc_dma_init_t cfg = {
         .u32SrcAddr = (uint32_t)&CM_ADC1->DR1,
 #if ACQ_ADC_FAST
         .u32DestAddr   = (uint32_t)s_ring,
-        .u32TransCount = RING_FRAMES,
+        .u32TransCount = RING_FRAMES / DMA_SEGMENTS,
 #else
         .u32DestAddr = (uint32_t)s_dma,
 #endif
@@ -392,9 +418,14 @@ static bool arm_acquisition(uint64_t start)
         .u32DestAddrInc = DMA_DEST_ADDR_INC};
 #if ACQ_ADC_FAST
     const stc_dma_llp_init_t llp = {
-        .u32State = DMA_LLP_ENABLE, .u32Mode = DMA_LLP_WAIT, .u32Addr = (uint32_t)&s_reload};
-    s_reload = (stc_dma_llp_descriptor_t){
-        .SARx = cfg.u32SrcAddr, .DARx = cfg.u32DestAddr, .DTCTLx = (cfg.u32TransCount << DMA_DTCTL_CNT_POS) | cfg.u32BlockSize, .LLPx = llp.u32Addr, .CHCTLx = cfg.u32DataWidth | cfg.u32DestAddrInc | DMA_LLP_ENABLE};
+        .u32State = DMA_LLP_ENABLE, .u32Mode = DMA_LLP_WAIT, .u32Addr = (uint32_t)&s_reload[1U % DMA_SEGMENTS]};
+    for (uint32_t i = 0U; i < DMA_SEGMENTS; ++i) {
+        s_reload[i] = (stc_dma_llp_descriptor_t){
+            .SARx = cfg.u32SrcAddr, .DARx = (uint32_t)&s_ring[i * cfg.u32TransCount],
+            .DTCTLx = (cfg.u32TransCount << DMA_DTCTL_CNT_POS) | cfg.u32BlockSize,
+            .LLPx = (uint32_t)&s_reload[(i + 1U) % DMA_SEGMENTS],
+            .CHCTLx = cfg.u32DataWidth | cfg.u32DestAddrInc | DMA_LLP_ENABLE};
+    }
     __DMB();
     if (DMA_Init(CM_DMA1, DMA_CH0, &cfg) != LL_OK ||
         DMA_LlpInit(CM_DMA1, DMA_CH0, &llp) != LL_OK ||

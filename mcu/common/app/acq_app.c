@@ -719,10 +719,16 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
 #endif
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
-    const radio_tx_meta_t meta          = {.session = session, .source = acq_identity().node, .destination = 0U, .message_id = (uint16_t)seq};
+    const radio_tx_meta_t meta = {.session = session, .source = acq_identity().node, .destination = 0U,
+                                  .message_id = (uint16_t)seq, .retry_without_result = m->opcode == J232_READ && body[0] == J232_OK};
     /* 读块首个补发在 240 ms 后。及时清掉无 TX_RESULT 的旧占位，避免补发再次撞忙。 */
     const uint32_t budget_us = m->opcode == J232_READ ? 180000U : 800000U;
-    const io_due_t due = {.not_before_us = now, .finish_by_us = now + budget_us};
+    /* 仅 64 MHz 浅睡档将长读块应答与刚结束的下行接收错开，交由调度器等待。 */
+    uint64_t start = now;
+#if ACQ_BENCH_IDLE && ACQ_SYSCLK_MHZ == 64
+    if (meta.retry_without_result) start += 1500U;
+#endif
+    const io_due_t due = {.not_before_us = start, .finish_by_us = now + budget_us};
     uint32_t token                      = 0U;
     if (business_message_encode((uint8_t)(m->opcode | J232_RESPONSE), m->transaction, seq, body, n, bytes, sizeof(bytes), &length)) {
         return radio_io_tx_meta(&s_io, bytes, length, IO_CLASS_CONTROL, &due, &meta, &token) == OK;

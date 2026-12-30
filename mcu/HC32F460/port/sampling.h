@@ -57,6 +57,9 @@ typedef struct {
     uint32_t suppressed; /**< 录波未读或在死区时拒绝的触发次数。 */
     uint32_t unread;
     uint32_t dead_ms;
+    uint32_t dma_flags; /**< 最近 ADC1 错误中断的 INTSTAT0，清标志前取样。 */
+    uint32_t dma_position; /**< 中断入口时的 DMA 目标位置，以样本为单位。 */
+    uint32_t dma_left; /**< 中断入口时的剩余传输数。 */
     uint32_t dma_error; /**< 最近的 DMA 故障来源，1 为 ADC1，2 为 ADC2，3 为主环地址越界。 */
 } sampling_state_t;
 
