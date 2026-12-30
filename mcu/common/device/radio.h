@@ -112,13 +112,20 @@ typedef struct {
     uint32_t tx_errors;        /**< 发送超时或 FIFO 错误的次数。 */
 } radio_power_stats_t;
 
+/** 回执缺失时可重发的只读应答。零初始化及未识别策略一律不补发。 */
+typedef enum {
+    RADIO_RETRY_NONE,
+    RADIO_RETRY_READ,
+    RADIO_RETRY_OFFER
+} radio_retry_t;
+
 /** @brief 业务消息的传输身份，供需要会话和逻辑消息号的设备构造空口头。 */
 typedef struct {
     uint16_t session;    /**< 业务会话号；零表示由设备适配层使用默认会话。 */
     uint8_t source;      /**< 源节点地址。 */
     uint8_t destination; /**< 目的节点地址；零为汇集端。 */
     uint16_t message_id; /**< 逻辑消息号；零表示由设备适配层分配。 */
-    bool retry_without_result; /**< 仅可幂等的已授权读块应答允许模组未回执时重送。 */
+    radio_retry_t retry_without_result; /**< 仅用于成功的幂等查询应答。 */
 } radio_tx_meta_t;
 
 /** @brief 定时发送请求，驱动借用 data 直到产生 TX_DONE、取消或 stop 成功。 */

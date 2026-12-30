@@ -19,6 +19,7 @@ foreach($name in 'OTA_Boot','OTA_App'){
     $cc=$arm.Cads.VariousControls
     $cc.Define+=',ACQ_OTA=1'
     if($name -eq 'OTA_Boot'){
+        $cc.Define = $cc.Define -replace ',ACQ_(FLASH_CACHE|IDLE_WFI|DMA_FAST_RAM)=1\b',''
         $cc.Define+=',ACQ_BOOT=1'
         $entry=$target.SelectSingleNode("Groups/Group/Files/File[FileName='entry.c']")
         $rescue=$entry.CloneNode($true)

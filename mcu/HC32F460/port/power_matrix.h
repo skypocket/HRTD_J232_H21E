@@ -4,7 +4,7 @@
 #include "sampling.h"
 #include "settings.h"
 
-#if ACQ_SYSCLK_MHZ != 64 || ACQ_OTA || ACQ_LOW_POWER || ACQ_BENCH_IDLE || ACQ_BENCH_BOOST
+#if ACQ_SYSCLK_MHZ != 64 || ACQ_OTA || ACQ_LOW_POWER || ACQ_IDLE_WFI || ACQ_BENCH_BOOST
 #error "Power matrix requires standalone 64 MHz Debug"
 #endif
 

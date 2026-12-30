@@ -21,7 +21,7 @@ static volatile uint64_t s_overflow;      /**< TMR6_2 已处理的 16 位溢出�
 #if ACQ_ADC_FAST
 /* 压测只改变重装频率，不改变样本地址、触发速率或环容量。 */
 #if defined(ACQ_DMA_STRESS)
-#if !ACQ_BENCH_IDLE || ACQ_SYSCLK_MHZ != 32
+#if !ACQ_IDLE_WFI || ACQ_SYSCLK_MHZ != 32
 #error "DMA stress is only for 32 MHz idle bench"
 #endif
 enum { DMA_SEGMENTS = 48U };

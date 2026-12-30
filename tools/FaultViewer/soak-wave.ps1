@@ -6,6 +6,7 @@ param(
     [ValidateSet(32,64)][int]$ExpectedMHz = 32,
     [ValidateRange(1,10000)][int]$Rounds = 76,
     [ValidateRange(15,3600)][int]$IntervalSec = 60,
+    [switch]$RadioDiagnostics,
     [Parameter(Mandatory)][string]$Output
 )
 $ErrorActionPreference = 'Stop'
@@ -15,14 +16,14 @@ $root = (New-Item -ItemType Directory -Path $Output).FullName
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $failed = 0
 $last = $null
-function Read-SoakTiming {
+function Read-SoakLine([string]$Command) {
     $p = [IO.Ports.SerialPort]::new($Mcu,115200,'None',8,'One')
     try {
         $p.ReadTimeout = 6000
         $p.WriteTimeout = 1000
         $p.Open()
         $p.DiscardInBuffer()
-        $p.Write("timing" + [char]13)
+        $p.Write($Command + [char]13)
         return $p.ReadLine().Trim()
     } finally { $p.Dispose() }
 }
@@ -40,7 +41,12 @@ for ($i=1; $i -le $Rounds; ++$i) {
     $why = ''
     $trigger = $false
     try {
-        $s = Read-SoakTiming
+        if ($RadioDiagnostics) {
+            $diag = Read-SoakLine 'rfdiag'
+            if ($diag -notmatch '^rf .*\bmatch=\d+') { throw '需要支持 rfdiag 的 MCU 调试固件' }
+            $diag | Set-Content -LiteralPath "$dir/rf-before.txt" -Encoding utf8
+        }
+        $s = Read-SoakLine 'timing'
         $s | Set-Content -LiteralPath "$dir/start.txt" -Encoding utf8
         if ((Get-Field $s 'adc_hz') -ne 1000000 -or (Get-Field $s 'hclk_mhz') -ne $ExpectedMHz) { throw '目标配置不匹配' }
         $trigger = (Get-Field $s 'unread') -eq 0
@@ -48,7 +54,13 @@ for ($i=1; $i -le $Rounds; ++$i) {
         $flags = @()
         if ($trigger) { $flags += '-Trigger' }
         & pwsh -NoProfile -File "$PSScriptRoot/bench-wave.ps1" -Mcu $Mcu -Client $Client -Node $Node -Output $dir -ExpectedRate 1000000 @flags *> "$dir/bench.log"
-        if ($LASTEXITCODE) { throw "录波脚本返回 $LASTEXITCODE" }
+        $uploadExit = $LASTEXITCODE
+        if ($RadioDiagnostics) {
+            $diag = Read-SoakLine 'rfdiag'
+            $diag | Set-Content -LiteralPath "$dir/rf-after.txt" -Encoding utf8
+            if ($diag -notmatch '^rf .*\bmatch=\d+') { throw '未读到无线诊断' }
+        }
+        if ($uploadExit) { throw "录波脚本返回 $uploadExit" }
         $path = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter result.json)
         if ($path.Count -ne 1) { throw '缺少唯一录波结果' }
         $r = Get-Content -LiteralPath $path[0].FullName -Raw | ConvertFrom-Json

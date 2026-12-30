@@ -6,7 +6,7 @@
 #if defined(HC32F460) && defined(ACQ_POWER_MATRIX)
 #define HRTD_J232_FW_VERSION "v0.7.8-matrix " __DATE__ " " __TIME__
 #elif defined(HC32F460)
-#define HRTD_J232_FW_VERSION "v0.7.9 " __DATE__ " " __TIME__
+#define HRTD_J232_FW_VERSION "v0.7.10 " __DATE__ " " __TIME__
 #elif defined(CONFIG_HRTD_J232_ROLE_SERVER)
 #define HRTD_J232_FW_VERSION "v0.6.1 " __DATE__ " " __TIME__
 #else

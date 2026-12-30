@@ -102,14 +102,17 @@ int32_t main(void)
 #if CONFIG_DEBUG_SHELL
         board_debug_uart_service();
 #endif
-#if ACQ_BENCH_IDLE
+#if ACQ_IDLE_WFI
         /* SysTick 最迟约 1 ms 唤醒，采样、DMA 和 PB0 捕获在浅睡期间持续运行。 */
-        if (!board_debug_uart_idle() || !acq_app_can_sleep()) continue;
+#if CONFIG_DEBUG_SHELL
+        if (!board_debug_uart_idle()) continue;
+#endif
+        if (!acq_app_can_sleep()) continue;
 #endif
 #if defined(ACQ_POWER_MATRIX)
         if (!board_power_idle() || !board_debug_uart_idle() || !acq_app_can_sleep()) continue;
 #endif
-#if ACQ_LOW_POWER || ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
+#if ACQ_LOW_POWER || ACQ_IDLE_WFI || defined(ACQ_POWER_MATRIX)
         __DSB();
         __WFI();
 #endif

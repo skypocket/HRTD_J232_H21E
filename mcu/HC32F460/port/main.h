@@ -8,23 +8,23 @@
 #define ACQ_LOW_POWER 0
 #endif
 #ifndef ACQ_SYSCLK_MHZ
-#define ACQ_SYSCLK_MHZ 64 /**< 标称 CPU HCLK，支持 64、32、16、8 MHz。 */
+#define ACQ_SYSCLK_MHZ 32 /**< 标称 CPU HCLK，支持 64、32、16、8 MHz。 */
 #endif
 #if ACQ_SYSCLK_MHZ != 64 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 8
 #error "ACQ_SYSCLK_MHZ must be 64, 32, 16, or 8"
 #endif
-#ifndef ACQ_BENCH_IDLE
-#define ACQ_BENCH_IDLE 0
+#ifndef ACQ_IDLE_WFI
+#define ACQ_IDLE_WFI 0
 #endif
-#if ACQ_BENCH_IDLE && ((ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 64) || ACQ_ADC_RATE_HZ != 1000000 || \
-                       !ACQ_BENCH_CACHE || ACQ_LOW_POWER || ACQ_OTA || ACQ_BENCH_BOOST)
-#error "Idle is for the fixed 16/32/64 MHz cached 1 MS/s Debug bench only"
+#if ACQ_IDLE_WFI && ((ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 64) || ACQ_ADC_RATE_HZ != 1000000 || \
+                       !ACQ_FLASH_CACHE || ACQ_BENCH_BOOST || defined(ACQ_BOOT))
+#error "WFI requires a fixed 16/32/64 MHz cached 1 MS/s application"
 #endif
 #ifndef ACQ_BENCH_BOOST
 #define ACQ_BENCH_BOOST 0
 #endif
 #if ACQ_BENCH_BOOST
-#if ACQ_SYSCLK_MHZ != 8 || ACQ_ADC_RATE_HZ != 125000 || !ACQ_BENCH_CACHE || ACQ_LOW_POWER || ACQ_OTA
+#if ACQ_SYSCLK_MHZ != 8 || ACQ_ADC_RATE_HZ != 125000 || !ACQ_FLASH_CACHE || ACQ_LOW_POWER || ACQ_OTA
 #error "Boost is for the 8 MHz cached Debug bench at 125 kS/s only"
 #endif
 bool board_clock_idle(void);
@@ -65,7 +65,7 @@ void board_debug_uart_service(void);
 #if defined(ACQ_POWER_MATRIX)
 bool board_power_idle(void);
 #endif
-#if ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
+#if ACQ_IDLE_WFI || defined(ACQ_POWER_MATRIX)
 bool board_debug_uart_idle(void);
 #endif
 #endif

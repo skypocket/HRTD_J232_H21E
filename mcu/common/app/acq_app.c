@@ -593,10 +593,11 @@ static uint64_t s_transfer_until;
 static uint64_t s_stream_window;
 static uint32_t s_link_epoch;
 
-#if ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
+#if ACQ_IDLE_WFI || defined(ACQ_POWER_MATRIX)
 bool acq_app_can_sleep(void)
 {
-    return s_bench_record.state != BENCH_RECORD_PENDING && sampling_now_us() >= s_transfer_until;
+    const uint64_t now = sampling_now_us();
+    return s_bench_record.state != BENCH_RECORD_PENDING && now >= s_transfer_until && !hd21e_f407_scan_draining(now);
 }
 #endif
 
@@ -703,8 +704,8 @@ static void monitor_snapshot(uint8_t *out)
 
 /** @brief 共用故障申请与命令应答，发送池在函数返回前复制整帧。
  * @param[in] m 本轮业务。 @param[in] session 汇集会话。 @param[in] seq 非零上行序号。
- * @param[in] now 当前微秒。 @return 回复入队成功。 */
-static bool transfer_reply(const business_message_t *m, uint16_t session, uint32_t seq, uint64_t now)
+ * @param[in] now 当前微秒。 @param[in] queried 是否应答下行请求。 @return 回复入队成功。 */
+static bool transfer_reply(const business_message_t *m, uint16_t session, uint32_t seq, uint64_t now, bool queried)
 {
     const transfer_source_t src         = {.wave = &s_bench_record, .aux = sampling_aux_record(s_bench_record.event_tick), .rate = ACQ_ADC_RATE_HZ, .monitor = monitor_snapshot,
         .slow_phase = sampling_slow_phase(s_bench_record.event_tick),
@@ -719,14 +720,19 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
 #endif
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
+    radio_retry_t policy = RADIO_RETRY_NONE;
+    if (queried && n && body[0] == J232_OK) {
+        if (m->opcode == J232_READ) policy = RADIO_RETRY_READ;
+        if (m->opcode == J232_OFFER) policy = RADIO_RETRY_OFFER;
+    }
     const radio_tx_meta_t meta = {.session = session, .source = acq_identity().node, .destination = 0U,
-                                  .message_id = (uint16_t)seq, .retry_without_result = m->opcode == J232_READ && body[0] == J232_OK};
-    /* 读块首个补发在 240 ms 后。及时清掉无 TX_RESULT 的旧占位，避免补发再次撞忙。 */
-    const uint32_t budget_us = m->opcode == J232_READ ? 180000U : 800000U;
-    /* 仅 64 MHz 浅睡档将长读块应答与刚结束的下行接收错开，交由调度器等待。 */
+                                  .message_id = (uint16_t)seq, .retry_without_result = policy};
+    /* 主动通知与写操作不重发。读块、目录查询在上位机下一次重试前释放队列。 */
+    const uint32_t budget_us = (m->opcode == J232_READ || policy == RADIO_RETRY_OFFER) ? 180000U : 800000U;
     uint64_t start = now;
-#if ACQ_BENCH_IDLE && ACQ_SYSCLK_MHZ == 64
-    if (meta.retry_without_result) start += 1500U;
+#if ACQ_IDLE_WFI && (ACQ_SYSCLK_MHZ == 32 || ACQ_SYSCLK_MHZ == 64)
+    /* 避开模块处理下行的时段，由调度器等待，截止时刻不变。 */
+    if (policy != RADIO_RETRY_NONE || (!queried && m->opcode == J232_OFFER)) start += 1500U;
 #endif
     const io_due_t due = {.not_before_us = start, .finish_by_us = now + budget_us};
     uint32_t token                      = 0U;
@@ -747,7 +753,7 @@ static void request_upload(uint64_t now)
     const uint32_t seq         = acq_business_next_uplink(&s_business);
     const business_message_t m = {.opcode = J232_OFFER, .transaction = seq, .counter = seq};
     s_retry_at                 = now + 200000U;
-    if (transfer_reply(&m, 0x1234U, seq, now)) {
+    if (transfer_reply(&m, 0x1234U, seq, now, false)) {
         s_announced      = s_bench_record.event_tick;
         s_transfer_until = now + J232_IDLE_US;
     }
@@ -765,7 +771,7 @@ static bool transfer_rx(const io_rx_t *rx, uint64_t now)
     if (!hd21e_f407_link_up() || !session || p[2] != 0U || p[3] != acq_identity().node || j232_read_le16(p + 6) != rx->len - H21E_RX_HEADER ||
         !business_message_parse(p + H21E_RX_HEADER, rx->len - H21E_RX_HEADER, &m) || !m.transaction || !m.counter ||
         !hold_window(now)) return true;
-    (void)transfer_reply(&m, session, acq_business_next_uplink(&s_business), now);
+    (void)transfer_reply(&m, session, acq_business_next_uplink(&s_business), now, true);
     s_transfer_until = s_transfer.id ? s_transfer.expiry : now + 1200000U;
     return true;
 }

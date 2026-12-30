@@ -52,7 +52,7 @@ static void debug_rx_irq(void)
     s_debug_rx_tail                      = tail + 1U;
 }
 
-#if ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
+#if ACQ_IDLE_WFI || defined(ACQ_POWER_MATRIX)
 bool board_debug_uart_idle(void)
 {
     return !s_debug_used && s_debug_rx_head == s_debug_rx_tail;
@@ -155,15 +155,15 @@ static void clock_init(void)
     SRAM_SetWaitCycle(SRAM_SRAM_ALL, SRAM_WAIT_CYCLE1, SRAM_WAIT_CYCLE1);
 #if defined(ACQ_DMA_FAST_RAM)
     /* RM Rev1.71 表 8-1。只缩短 DMA 描述符所在 SRAM1/2 的访问等待，SRAM3 仍为 1。 */
-    _Static_assert(ACQ_SYSCLK_MHZ == 32 && ACQ_BENCH_IDLE, "SRAM12 timing is qualified on the 32 MHz idle bench");
+    _Static_assert(ACQ_SYSCLK_MHZ == 32 && ACQ_IDLE_WFI, "SRAM12 timing is qualified on the 32 MHz WFI profile");
     SRAM_SetWaitCycle(SRAM_SRAM12, SRAM_WAIT_CYCLE0, SRAM_WAIT_CYCLE0);
     if (CM_SRAMC->WTCR & (SRAMC_WTCR_SRAM12_RWT | SRAMC_WTCR_SRAM12_WWT)) Error_Handler();
 #endif
     if (EFM_SetWaitCycle(EFM_WAIT_CYCLE3) != LL_OK) {
         Error_Handler();
     }
-#if defined(ACQ_BENCH_CACHE) && ACQ_BENCH_CACHE
-    /* 只用于降频台架对照，保持 Flash 等待周期不变。 */
+#if defined(ACQ_FLASH_CACHE) && ACQ_FLASH_CACHE
+    /* 缓存与等待周期独立配置，开启后读回确认。 */
     EFM_CacheCmd(ENABLE);
     __DSB();
     __ISB();

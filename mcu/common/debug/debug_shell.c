@@ -83,6 +83,31 @@ static void command_record(debug_shell_t *shell, const char *args)
     shell_write(shell, text);
 }
 
+/** @brief 查询协议丢弃与回执统计，不复位计数器。 */
+static void command_rfdiag(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    const hd21e_diag_t d = hd21e_f407_diag();
+    char text[768];
+    (void)snprintf(text, sizeof(text),
+                   "rf boot=%lu win=%lu info=%lu compact=%lu oversize=%lu unknown=%lu identity=%lu "
+                   "type=%lu len=%lu value=%lu sent=%lu match=%lu stray=%lu peak_us=%lu read_miss=%lu "
+                   "other_miss=%lu miss_len=%lu token=%lu margin_us=%lu changed=%lu discarded=%lu "
+                   "scan_ok=%lu short=%lu late=%lu old=%lu unready=%lu early=%lu lag_us=%lu reads=%lu other=%lu op=%lu retry=%lu offer_retry=%lu\r\n",
+                   (unsigned long)d.boot, (unsigned long)d.window, (unsigned long)d.info,
+                   (unsigned long)d.compact, (unsigned long)d.oversize, (unsigned long)d.unknown,
+                   (unsigned long)d.identity, (unsigned long)d.last_type, (unsigned long)d.last_length,
+                   (unsigned long)d.last_value, (unsigned long)(d.first_read + d.first_other), (unsigned long)d.matched,
+                   (unsigned long)d.stray, (unsigned long)d.peak_us, (unsigned long)d.read_miss,
+                   (unsigned long)d.other_miss, (unsigned long)d.miss_length, (unsigned long)d.miss_token,
+                   (unsigned long)d.miss_margin, (unsigned long)d.miss_changed, (unsigned long)d.discarded,
+                   (unsigned long)d.scan_ok, (unsigned long)d.scan_short, (unsigned long)d.scan_late, (unsigned long)d.scan_changed,
+                   (unsigned long)d.scan_not_ready, (unsigned long)d.scan_early, (unsigned long)d.scan_max_us,
+                   (unsigned long)d.first_read, (unsigned long)d.first_other, (unsigned long)d.miss_opcode,
+                   (unsigned long)d.send_retries, (unsigned long)d.offer_retries);
+    shell_write(shell, text);
+}
+
 /**
  * @brief 输出原始 PPS 间隔及最近的 ADC 重启信息，供短报文台架采样。
  * @param[in,out] shell 主循环持有的非空调试会话，输出写入其串口。
@@ -191,6 +216,7 @@ static void command_help(debug_shell_t *shell, const char *args)
                        "  status               sampling and radio status\r\n"
 #if defined(HC32F460)
                        "  record [trigger]     status or software trigger (replaces RAM record)\r\n"
+                       "  rfdiag               radio receive and receipt counters\r\n"
                        "  timing               PPS interval and ADC restart reason\r\n"
 #endif
                        "  version              build and protocol version\r\n"
@@ -205,6 +231,7 @@ static const debug_shell_command_t s_commands[] = {
     {"status", "show system status", command_status},
 #if defined(HC32F460)
     {"record", "show or trigger bench record", command_record},
+    {"rfdiag", "show radio counters", command_rfdiag},
     {"timing", "show PPS and ADC timing", command_timing},
 #endif
     {"version", "show version", command_version},

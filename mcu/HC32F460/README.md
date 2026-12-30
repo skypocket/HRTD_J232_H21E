@@ -6,8 +6,8 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 
 | Keil 目标（推荐配置） | 宏 | 运行配置 |
 | --- | --- | --- |
-| ACQ_F460_Debug | `ACQ_LOW_POWER=0` | 64 MHz、1 MS/s、H21E 业务与空闲段接收、USART3 调试口、状态灯 |
-| ACQ_F460_LowPower | `ACQ_LOW_POWER=1` | 采样与 H21E 业务，主循环空闲时执行 WFI |
+| ACQ_F460_Debug | `ACQ_LOW_POWER=0` | 32 MHz、1 MS/s、Flash 缓存、空闲浅睡、H21E 业务与空闲段接收、USART3 调试口、状态灯 |
+| ACQ_F460_LowPower | `ACQ_LOW_POWER=1` | 32 MHz、1 MS/s、Flash 缓存、空闲浅睡，无调试口和状态灯 |
 
 实际功能以 Keil Define 为准。若 Debug 目标也设为 `ACQ_LOW_POWER=1`，需改为 `0` 并重新编译才能使用调试命令。低功耗目标不初始化 USART3 和状态灯 GPIO。USB、SDIO、CAN、SPI、I²C 及其他未使用外设保持时钟关闭。连续 ADC、DMA、定时器和业务 USART 保持运行，WFI 暂停 CPU。SysTick 保留 1 ms 调度节拍。
 
@@ -43,6 +43,7 @@ v0.7.1 起三种采集应用均要求 X3 已焊接 8 MHz 无源晶体。PH0、PH
 | `status` | 读取 PPS、故障捕获、采样计数、H21E 链路和发送窗口状态 |
 | `record` | 查看记录号、状态、主窗点数、辅助窗、跳过次数与触发 tick |
 | `record trigger` | 在调试串口用当前时刻软触发一次，替换 RAM 中最近的录波。真实 PB0 边沿、ADC 输入接线均不改变 |
+| `rfdiag` | 读取[星闪窗口丢弃、回执和重试统计](../../DESIGN.md#默认运行档与星闪诊断)，不清零 |
 | `timing` | 核对 `clock=XTAL8_PLL` 和 HCLK，读取相邻 PPS 原始 tick、拒绝边沿数和最近的 ADC 重启原因，以及 USART1 的轮询间隔、接收缺口和发送中止次数 |
 | `version` | 查询固件及协议版本 |
 | `h21e` | 提交一条 H21E 台架业务测试帧，返回本地提交状态 |
@@ -55,20 +56,20 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 ## 采样与时标
 
-在 Keil 的 `Options for Target → C/C++ → Define` 中设置 `ACQ_ADC_RATE_HZ` 后全量构建。省略该宏时使用 [port/adc_config.h](port/adc_config.h) 的默认值。各档固定使用 PA1，PGA1 以 AVSS 为参考，默认增益为 `ADC_PGA_GAIN_2`。按芯片数据手册的 PGA 输入范围，AVCC 为 3.3 V 时，2 倍增益下建议将 PA1 信号控制在 0.165～1.485 V。
+在 Keil 的 `Options for Target → C/C++ → Define` 中设置 `ACQ_ADC_RATE_HZ` 后全量构建。降采样对照请使用 `build-clock-test.ps1`，手动改档需同时移除 `ACQ_IDLE_WFI` 和 `ACQ_DMA_FAST_RAM`。省略采样率宏时使用 [port/adc_config.h](port/adc_config.h) 的默认值。各档固定使用 PA1，PGA1 以 AVSS 为参考，默认增益为 `ADC_PGA_GAIN_2`。按芯片数据手册的 PGA 输入范围，AVCC 为 3.3 V 时，2 倍增益下建议将 PA1 信号控制在 0.165～1.485 V。
 
 | Keil Define | 标称采样率 | 每点 Timer6 计数 | 录波环时长 | 故障前／后时长 |
 | --- | --- | --- | --- | --- |
-| `ACQ_ADC_RATE_HZ=1000000` | 1 MS/s | 16 | 61.44 ms | 2.56／5.12 ms |
+| `ACQ_ADC_RATE_HZ=1000000`（默认） | 1 MS/s | 16 | 61.44 ms | 2.56／5.12 ms |
 | `ACQ_ADC_RATE_HZ=500000` | 500 kS/s | 32 | 122.88 ms | 5.12／10.24 ms |
 | `ACQ_ADC_RATE_HZ=250000` | 250 kS/s | 64 | 245.76 ms | 10.24／20.48 ms |
 | `ACQ_ADC_RATE_HZ=125000` | 125 kS/s | 128 | 491.52 ms | 20.48／40.96 ms |
-| `ACQ_ADC_RATE_HZ=25600`（宏缺省） | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
+| `ACQ_ADC_RATE_HZ=25600` | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
 | `ACQ_ADC_RATE_HZ=12800` | 12.8 kS/s | 1250 | 4.8 s | 200／400 ms |
 
 在工程根目录运行 `./mcu/HC32F460/build-clock-test.ps1` 分别生成 64、32、16、8 MHz 的 1 MS/s 直烧台架镜像，输出到 `MDK-ARM/output/Bench_*`。脚本只编译，不下载。加 `-MHz 16 -AdcHz 500000 -Cache` 生成降采样、开启 Flash 缓存的对照档。省略 `-Cache` 保持原有缓存设置。请勿在已部署引导器的板上直接写入这些从零地址开始的测试镜像。见[降频与录波上传测试](../../DESIGN.md#降频与录波上传测试)。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 环回绕时及无线收发期间有无丢点。
 
-行波需 1 MS/s 时，台架执行 `./mcu/HC32F460/build-clock-test.ps1 -Idle`，生成 `Bench_32_Cache_Idle`。固定 32 MHz，CPU 空闲时浅睡，采样时基及 DMA 连续运行。v0.7.9 该档将 SRAM1/2 读写等待设为 0。`-MHz 32 -Idle -ReferenceWait` 恢复 1 等待，`-MHz 32 -Idle -DmaStress` 将重装次数提高到 48 倍。可同时指定两项来复现请求溢出。`-MHz 64 -Idle` 生成独立的 64 MHz 缓存浅睡镜像。两档均使用外部 8 MHz 晶振，见[浅睡复测](../../DESIGN.md#缓存浅睡与上传复测)。用 `./tools/FaultViewer/bench-wave.ps1 -Trigger -ExpectedRate 1000000` 复测，需在下一次触发前保存上一轮数据。该直烧档不适用于已安装 Bootloader 的设备。16 MHz 对照档出现 ADC1 DMA 重启。见[1 MS/s 实测](../../DESIGN.md#1-mss-连续采集与空闲浅睡)。
+v0.7.10 的 Debug、LowPower 和派生 OTA_App 均已默认启用 32 MHz、1 MS/s、缓存和空闲浅睡。另做独立对照时，台架执行 `./mcu/HC32F460/build-clock-test.ps1 -Idle`，生成 `Bench_32_Cache_Idle`。固定 32 MHz，CPU 空闲时浅睡，采样时基及 DMA 连续运行。v0.7.9 该档将 SRAM1/2 读写等待设为 0。`-MHz 32 -Idle -ReferenceWait` 恢复 1 等待，`-MHz 32 -Idle -DmaStress` 将重装次数提高到 48 倍。可同时指定两项来复现请求溢出。`-MHz 64 -Idle` 生成独立的 64 MHz 缓存浅睡镜像。两档均使用外部 8 MHz 晶振，见[浅睡复测](../../DESIGN.md#缓存浅睡与上传复测)。用 `./tools/FaultViewer/bench-wave.ps1 -Trigger -ExpectedRate 1000000` 复测，需在下一次触发前保存上一轮数据。该直烧档不适用于已安装 Bootloader 的设备。16 MHz 对照档出现 ADC1 DMA 重启。见[1 MS/s 实测](../../DESIGN.md#1-mss-连续采集与空闲浅睡)。
 
 动态档单独执行 `./mcu/HC32F460/build-clock-test.ps1 -Boost`，生成 `Bench_8_125000_Cache_Boost`。该直烧 Debug 档固定 ADC1 为 125 kS/s，8 MHz 下等故障后窗，32 MHz 下完成复制与上传。用 `./tools/FaultViewer/bench-wave.ps1 -Trigger -Boost` 测试完整往返。切换会短暂停采，每次分频切换都要建立新纪元，不能用于要求相邻故障无缝采集的场合。参见[动态升降频](../../DESIGN.md#动态升降频)。
 

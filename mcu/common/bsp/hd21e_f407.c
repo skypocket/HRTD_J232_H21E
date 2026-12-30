@@ -136,6 +136,10 @@ status_t hd21e_f407_bind(void)
     s_config = (hd21e_config_t){
 #ifdef HC32F460
         .identity = acq_identity(),
+#if ACQ_IDLE_WFI && ACQ_SYSCLK_MHZ == 32
+        .scan_lead_us = 15000U,
+        .scan_drain_us = 4000U,
+#endif
 #else
         .identity = J232_FACTORY_ID,
 #endif
@@ -218,7 +222,7 @@ void hd21e_f407_get_status(hd21e_f407_status_t *out)
         .tx_session       = s_data.tx_session,
         .tx_message_id    = s_data.tx_message_id,
         .tx_length        = s_data.tx_length,
-        .tx_retries       = s_data.tx_retries,
+        .tx_retries       = s_data.diag.send_retries,
         .tx_no_result     = s_data.tx_no_result,
         .tx_not_sent      = s_data.tx_not_sent,
         .tx_rejected      = s_data.tx_rejected,
@@ -230,4 +234,15 @@ void hd21e_f407_get_status(hd21e_f407_status_t *out)
         .event_count      = s_data.event_count,
         .srv_radio_seen   = s_data.srv_radio_seen,
         .srv_radio        = s_data.srv_radio};
+}
+
+bool hd21e_f407_scan_draining(uint64_t now_us)
+{
+    return s_bound && s_config.scan_drain_us && s_data.window_requested && (s_data.window_flags & HD21E_READY_SCAN) &&
+           now_us < s_data.window_end_us && s_data.window_end_us - now_us <= 5000U;
+}
+
+hd21e_diag_t hd21e_f407_diag(void)
+{
+    return s_data.diag;
 }

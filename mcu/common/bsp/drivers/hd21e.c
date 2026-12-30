@@ -18,13 +18,14 @@
 
 enum {
     HD21E_WINDOW_MAX_US    = 10000000U,
+    HD21E_PLAN_DURATION_US = 50000U,
     HD21E_WINDOW_RETRY_US  = 50000U,
     HD21E_FIRST_RETRY_US   = 32000U,
+    HD21E_OFFER_RETRY_US   = 64000U,
     HD21E_NEXT_RETRY_US    = 48000U,
     HD21E_RETRY_GUARD_US   = 6000U,
     HD21E_POLL_BYTES       = 64U,
     HD21E_POLL_INTERVAL_US = 1000U,
-    HD21E_READY_SCAN       = 1U,
     HD21E_READY_TX         = 4U,
     HD21E_PROFILE_ID       = 0x2100U,
     HD21E_NODE_MAX         = 3U
@@ -165,18 +166,27 @@ static void make_window_record(uint32_t window_id, uint8_t flags,
  * @param[in] now_us 记录校验完成时的单调微秒，窗口终点排除。
  * @return 窗口编号、扫描能力和时刻均匹配时为 true。
  */
-static bool compact_in_window(const hd21e_data_t *data, const h21e_record_t *record,
-                              uint64_t now_us)
+static bool compact_in_window(hd21e_data_t *data, const h21e_record_t *record, uint64_t now_us)
 {
-    if (record->length < 4U || !data->window_requested ||
-        (data->window_ready & HD21E_READY_SCAN) == 0U ||
-        now_us < data->window_start_us || now_us >= data->window_end_us) {
-        return false;
+    hd21e_diag_t *diag = &data->diag;
+    if (record->length < 4U) {
+        ++diag->scan_short;
+    } else if (j232_read_le32(record->payload) != data->window_id) {
+        ++diag->scan_changed;
+    } else if (now_us >= data->window_end_us) {
+        ++diag->scan_late;
+        const uint64_t lag = now_us - data->window_end_us;
+        if (lag > diag->scan_max_us) diag->scan_max_us = lag > UINT32_MAX ? UINT32_MAX : (uint32_t)lag;
+    } else if (now_us < data->window_start_us) {
+        ++diag->scan_early;
+    } else if (!data->window_requested || !(data->window_ready & HD21E_READY_SCAN)) {
+        ++diag->scan_not_ready;
+    } else {
+        ++diag->scan_ok;
+        return true;
     }
-    const uint8_t *bytes = record->payload;
-    uint32_t id          = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) |
-                           ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
-    return id == data->window_id;
+    ++diag->compact;
+    return false;
 }
 
 /**
@@ -190,6 +200,7 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
     switch (record->type) {
         case H21E_BOOT:
             if (record->length != 1U || record->payload[0] != 1U) {
+                ++data->diag.boot;
                 ++data->protocol_errors;
                 break;
             }
@@ -231,11 +242,13 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                             close_window(data, ETIME, now_us);
                             break;
                         default:
+                            ++data->diag.window;
                             ++data->protocol_errors;
                             break;
                     }
                 }
             } else {
+                ++data->diag.window;
                 ++data->protocol_errors;
             }
             break;
@@ -243,6 +256,7 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
             if (h21e_parse_radio_info(record, &data->srv_radio)) {
                 data->srv_radio_seen = true;
             } else {
+                ++data->diag.info;
                 ++data->protocol_errors;
             }
             break;
@@ -252,6 +266,9 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
         case H21E_TX_RESULT:
             if (record->length == 2U && data->tx_pending && data->tx_sent &&
                 record->token == data->tx_token) {
+                ++data->diag.matched;
+                const uint64_t elapsed = now_us - data->tx_first_us;
+                if (elapsed > data->diag.peak_us) data->diag.peak_us = (uint32_t)elapsed;
                 status_t status = record->payload[0] == 0U ? OK : EIO;
 
                 emit_tx_result(data, data->tx_token, data->tx_generation, status, now_us);
@@ -262,12 +279,18 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                     else ++data->tx_partial;
                     ++data->tx_errors;
                 }
+            } else {
+                ++data->diag.stray;
             }
             break;
         case H21E_DATA_RX:
         case H21E_COMPACT_RX: {
-            if (record->length > RADIO_MAX_PAYLOAD ||
-                (record->type == H21E_COMPACT_RX && !compact_in_window(data, record, now_us))) {
+            if (record->length > RADIO_MAX_PAYLOAD) {
+                ++data->diag.oversize;
+                ++data->protocol_errors;
+                break;
+            }
+            if (record->type == H21E_COMPACT_RX && !compact_in_window(data, record, now_us)) {
                 ++data->protocol_errors;
                 break;
             }
@@ -292,6 +315,7 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
             }
             break;
         default:
+            ++data->diag.unknown;
             ++data->protocol_errors;
             break;
     }
@@ -316,15 +340,28 @@ static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t
 
     h21e_record_t record = {0};
     for (size_t i = 0U; i < count; ++i) {
-        if (h21e_receive_uart(&data->uart, bytes[i], &record)) {
+        const uint32_t buffered = data->uart.length + 1U;
+        const bool received = h21e_receive_uart(&data->uart, bytes[i], &record);
+        data->diag.discarded += buffered - data->uart.length -
+                                (received ? (uint32_t)H21E_UART_HEADER + record.length + H21E_CRC_SIZE : 0U);
+        if (received) {
+            const uint32_t errors = data->protocol_errors;
             if (record.type == H21E_INSTALLED) {
                 j232_identity_t echoed;
                 if (data->boot_seen && data->install_retry && record.token == data->boot_count &&
                     record.length == J232_ID_BYTES && j232_id_unpack(record.payload, &echoed) &&
                     j232_id_equal(echoed, config->identity)) data->installed = true;
-                else ++data->protocol_errors;
+                else {
+                    ++data->diag.identity;
+                    ++data->protocol_errors;
+                }
             } else if (data->installed || record.type == H21E_BOOT) {
                 process_record(data, &record, now_us);
+            }
+            if (errors != data->protocol_errors) {
+                data->diag.last_type = record.type;
+                data->diag.last_length = record.length;
+                data->diag.last_value = record.length ? record.payload[0] : 0U;
             }
         }
     }
@@ -488,7 +525,9 @@ static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
     data->tx_token       = request->token;
     data->tx_generation  = request->generation;
     data->tx_due         = request->due;
-    data->tx_retries_left = request->meta.retry_without_result ? 2U : 0U;
+    data->tx_policy = request->meta.retry_without_result;
+    data->tx_retries_left = data->tx_policy == RADIO_RETRY_READ ? 2U :
+                            data->tx_policy == RADIO_RETRY_OFFER ? 1U : 0U;
     data->generation     = request->generation;
     data->tx_session     = request->meta.session != 0U ? request->meta.session : config->session;
     data->tx_source      = request->meta.source != 0U ? request->meta.source : config->identity.node;
@@ -664,11 +703,18 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 uint32_t open_after  = (uint32_t)(start - now_us);
                 uint32_t close_after = (uint32_t)(data->window_end_us - now_us);
 
-                if (open_after <= HD21E_WINDOW_MAX_US && close_after <= HD21E_WINDOW_MAX_US) {
+                /* Server 在收到完整 WINDOW_SET 后才开始计时。仅接收的扫描窗提前停扫，
+                 * 给最后一帧的 UART 回传留时间，MCU 仍按原窗口号及本地截止时刻验收。 */
+                const bool scan_rx = (data->window_flags & (HD21E_READY_SCAN | HD21E_READY_TX)) == HD21E_READY_SCAN &&
+                                     data->window_end_us - data->window_start_us <= HD21E_PLAN_DURATION_US;
+                const uint32_t drain = scan_rx ? config->scan_drain_us : 0U;
+                if (close_after <= HD21E_WINDOW_MAX_US && close_after > open_after &&
+                    close_after - open_after > drain) {
                     h21e_record_t record = {0};
 
+                    if (scan_rx) open_after = open_after > config->scan_lead_us ? open_after - config->scan_lead_us : 0U;
                     make_window_record(data->window_id, data->window_flags,
-                                       open_after, close_after, &record);
+                                       open_after, close_after - drain, &record);
                     if (send_record(config, &record)) {
                         data->window_sent     = true;
                         data->window_retry_us = now_us + HD21E_WINDOW_RETRY_US;
@@ -688,8 +734,16 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                            now_us + HD21E_RETRY_GUARD_US <= data->tx_due.finish_by_us &&
                            now_us + HD21E_RETRY_GUARD_US < data->window_end_us;
         if (now_us > data->tx_due.finish_by_us) {
-            if (data->tx_sent) ++data->tx_no_result;
-            else ++data->tx_not_sent;
+            if (data->tx_sent) {
+                ++data->tx_no_result;
+                if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.read_miss;
+                else ++data->diag.other_miss;
+                data->diag.miss_length = data->tx_length;
+                data->diag.miss_opcode = data->tx_length > 1U ? data->tx_message[1] : 0U;
+                data->diag.miss_token = data->tx_token;
+                data->diag.miss_margin = data->tx_margin;
+                if (data->window_id != data->tx_first_window) ++data->diag.miss_changed;
+            } else ++data->tx_not_sent;
             abort_tx(data, ETIME, now_us);
         } else if ((!data->tx_sent || retry) && data->window_active && data->window_sent &&
                    (data->window_ready & HD21E_READY_TX) != 0U &&
@@ -713,11 +767,17 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 /* 同一令牌、消息号、窗口及内容，任意一次匹配回执即结束。 */
                 if (data->tx_sent) {
                     --data->tx_retries_left;
-                    ++data->tx_retries;
+                    ++data->diag.send_retries;
+                    if (data->tx_policy == RADIO_RETRY_OFFER) ++data->diag.offer_retries;
                     data->tx_retry_us = now_us + HD21E_NEXT_RETRY_US;
                 } else {
+                    if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.first_read;
+                    else ++data->diag.first_other;
+                    data->tx_first_us = now_us;
+                    data->tx_margin = (uint32_t)(data->window_end_us - now_us);
                     data->tx_first_window = data->window_id;
-                    data->tx_retry_us = now_us + HD21E_FIRST_RETRY_US;
+                    data->tx_retry_us = now_us + (data->tx_policy == RADIO_RETRY_OFFER ?
+                                                   HD21E_OFFER_RETRY_US : HD21E_FIRST_RETRY_US);
                     data->tx_sent = true;
                 }
             }

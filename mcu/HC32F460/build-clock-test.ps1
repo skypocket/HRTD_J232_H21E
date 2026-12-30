@@ -55,11 +55,13 @@ foreach ($rate in $MHz) {
     $common.ListingPath = $common.OutputDirectory
     $cc = $target.TargetOption.TargetArmAds.Cads.VariousControls
     if ($cc.Define -notmatch 'ACQ_SYSCLK_MHZ=\d+' -or $cc.Define -notmatch 'ACQ_ADC_RATE_HZ=1000000') { throw 'Check Debug defines' }
+    # 清除应用默认策略，避免污染独立对照档。
+    $cc.Define = $cc.Define -replace ',ACQ_(FLASH_CACHE|IDLE_WFI|DMA_FAST_RAM)=1\b',''
     $cc.Define = $cc.Define -replace 'ACQ_SYSCLK_MHZ=\d+', "ACQ_SYSCLK_MHZ=$rate"
     $cc.Define = $cc.Define -replace 'ACQ_ADC_RATE_HZ=1000000', "ACQ_ADC_RATE_HZ=$AdcHz"
-    if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
+    if ($Cache) { $cc.Define += ",ACQ_FLASH_CACHE=1" }
     if ($Boost) { $cc.Define += ",ACQ_BENCH_BOOST=1" }
-    if ($Idle) { $cc.Define += ",ACQ_BENCH_IDLE=1" }
+    if ($Idle) { $cc.Define += ",ACQ_IDLE_WFI=1" }
     if ($DmaStress) { $cc.Define += ",ACQ_DMA_STRESS=1" }
     if ($Idle -and $rate -eq 32 -and !$ReferenceWait) { $cc.Define += ",ACQ_DMA_FAST_RAM=1" }
     if ($PowerMatrix) { $cc.Define += ",ACQ_POWER_MATRIX=1" }

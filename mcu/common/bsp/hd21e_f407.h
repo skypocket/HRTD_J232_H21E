@@ -15,6 +15,12 @@
 
 #include "device/radio.h"
 #include "h21e_wire.h"
+#include "hd21e.h"
+
+/** @brief 从无线主循环读取诊断快照。 */
+hd21e_diag_t hd21e_f407_diag(void);
+/** @brief 扫描窗结束前 5 ms 保持主循环运行，避免末帧滞留到下一次 SysTick。 */
+bool hd21e_f407_scan_draining(uint64_t now_us);
 
 /**
  * @brief 启动 业务串口 接收并注册 H21E 无线设备实例。

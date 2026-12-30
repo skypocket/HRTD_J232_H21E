@@ -12,6 +12,7 @@
  */
 #include "device/radio.h"
 #include "hd21e.h"
+#include "j232_endian.h"
 
 #include <assert.h>
 #include <string.h>
@@ -181,6 +182,8 @@ int main(void)
     hd21e_data_t data     = {0};
     hd21e_config_t config = {
         .identity = {3U, 31U, 222U},
+        .scan_lead_us = 15000U,
+        .scan_drain_us = 4000U,
         .session = 0x1234U};
     config.io.send     = fake_send;
     config.io.read     = fake_read;
@@ -244,6 +247,9 @@ int main(void)
 
     assert(decode_last_sent(&window_set));
     assert(window_set.type == H21E_WINDOW_SET && window_set.token == 1U);
+    /* 同时包含发送的窗不允许外扩或收缩。 */
+    assert(j232_read_le32(window_set.payload + 5U) == 1000U);
+    assert(j232_read_le32(window_set.payload + 9U) == 100000U);
 
     h21e_record_t state = {
         .type   = H21E_WINDOW_STATE,
@@ -321,7 +327,7 @@ int main(void)
     /* 窗口确认丢失时只补发一次，原编号的迟到回执不得激活补发窗口。 */
     radio_window_t retry = window;
     retry.start_us = s_io.now_us;
-    retry.end_us   = s_io.now_us + 500000U;
+    retry.end_us   = s_io.now_us + 800000U;
     assert(radio_open_rx(&dev, &retry) == OK);
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(decode_last_sent(&window_set) && window_set.token == 2U);
@@ -342,7 +348,7 @@ int main(void)
 
     /* 只读块应答允许有限的模组回执补发。重发必须保持原帧和截止时刻。 */
     while (radio_take_event(&dev, &event) == OK) {}
-    request.meta.retry_without_result = true;
+    request.meta.retry_without_result = RADIO_RETRY_READ;
     request.token = 0x2345U;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 180000U;
@@ -373,7 +379,7 @@ int main(void)
     assert(radio_take_event(&dev, &event) != OK);
 
     /* 普通请求不能补发。 */
-    request.meta.retry_without_result = false;
+    request.meta.retry_without_result = RADIO_RETRY_NONE;
     ++request.token;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 90000U;
@@ -386,7 +392,7 @@ int main(void)
     s_io.now_us += 40001U;
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(radio_take_event(&dev, &event) == OK && event.status == ETIME);
-    assert(!s_io.tx_length && data.tx_no_result == 1U && data.tx_retries == 2U);
+    assert(!s_io.tx_length && data.tx_no_result == 1U && data.diag.send_retries == 2U);
 
     /* 明确失败立即结束。即使允许重发，临近原截止时也不再发起。 */
     for (unsigned stage = 0U; stage <= 1U; ++stage) {
@@ -411,8 +417,34 @@ int main(void)
     }
     assert(data.tx_rejected == 1U && data.tx_partial == 1U);
 
+    /* OFFER 查询只补发一次，必须复用完整帧，迟到的重复回执不完成两次。 */
+    request.meta.retry_without_result = RADIO_RETRY_OFFER;
+    ++request.token;
+    request.due.not_before_us = s_io.now_us;
+    request.due.finish_by_us = s_io.now_us + 180000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(s_io.tx_length == length);
+    memcpy(original, s_io.tx, length);
+    s_io.tx_length = 0;
+    s_io.now_us += 63999U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    (void)radio_step(&dev, ++s_io.now_us, 4U);
+    assert(s_io.tx_length == length && !memcmp(original, s_io.tx, length));
+    s_io.tx_length = 0;
+    s_io.now_us += 65000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    result.token = request.token;
+    inject(&result);
+    inject(&result);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(radio_take_event(&dev, &event) == OK && event.status == OK);
+    assert(radio_take_event(&dev, &event) != OK);
+
     /* 迟到的旧令牌不能取代新任务的回执，连接变化必须阻止旧任务补发。 */
-    request.meta.retry_without_result = true;
+    request.meta.retry_without_result = RADIO_RETRY_READ;
     ++request.token;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 80000U;
@@ -425,10 +457,57 @@ int main(void)
     inject(&disconnected);
     s_io.now_us += 35000U;
     (void)radio_step(&dev, s_io.now_us, 4U);
-    assert(data.tx_pending && !s_io.tx_length && data.tx_retries == 2U);
+    assert(data.tx_pending && !s_io.tx_length && data.diag.send_retries == 3U);
     s_io.now_us += 45001U;
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(!data.tx_pending && !s_io.tx_length && data.tx_no_result == 2U);
+
+    assert(data.diag.read_miss == 1U && data.diag.other_miss == 1U && data.diag.stray == 2U);
+    assert(data.diag.miss_length == sizeof(body) && data.diag.miss_token == request.token);
+
+    /* 只给扫描接收窗留回传时间。窗口 ID 和本地硬截止不变。 */
+    while (radio_take_event(&dev, &event) == OK) {}
+    radio_window_t scan = window;
+    scan.mask = 3U;
+    scan.start_us = s_io.now_us + 40000U;
+    scan.end_us = scan.start_us + 50000U;
+    assert(radio_open_rx(&dev, &scan) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(decode_last_sent(&window_set) && window_set.type == H21E_WINDOW_SET);
+    assert(j232_read_le32(window_set.payload + 5U) == 25000U);
+    assert(j232_read_le32(window_set.payload + 9U) == 86000U);
+    assert(data.window_end_us == scan.end_us);
+    state.payload[4] = 3U;
+    j232_write_le32(state.payload, data.window_id);
+    inject(&state);
+    s_io.now_us = scan.start_us;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    while (radio_take_event(&dev, &event) == OK) {}
+    h21e_record_t plan = {.type = H21E_COMPACT_RX, .length = 12U};
+    j232_write_le32(plan.payload, data.window_id);
+    inject(&plan);
+    (void)radio_step(&dev, scan.end_us - 1U, 4U);
+    assert(radio_take_event(&dev, &event) == OK && event.kind == RADIO_EVENT_RX);
+    inject(&plan);
+    s_io.now_us = scan.end_us;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.scan_ok == 1U && data.diag.scan_late == 1U);
+    assert(radio_take_event(&dev, &event) == OK && event.kind == RADIO_EVENT_RX_END);
+    assert(radio_take_event(&dev, &event) != OK);
+    scan.start_us = s_io.now_us;
+    scan.end_us = scan.start_us + 3000U;
+    assert(radio_open_rx(&dev, &scan) == OK);
+    s_io.tx_length = 0U;
+    inject(&plan);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.scan_changed == 1U && !s_io.tx_length);
+    const uint32_t errors = data.protocol_errors;
+    plan.length = 2U;
+    inject(&plan);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.scan_short == 1U && data.diag.last_type == H21E_COMPACT_RX);
+    assert(data.protocol_errors == errors + 1U && data.diag.compact == 3U);
+    assert(!s_io.tx_length && radio_take_event(&dev, &event) != OK);
 
     assert(radio_stop(&dev, s_io.now_us + 1000U) == OK);
     assert(!s_io.wake);

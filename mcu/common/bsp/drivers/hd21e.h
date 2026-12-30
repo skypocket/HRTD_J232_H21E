@@ -22,6 +22,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { HD21E_READY_SCAN = 1U };
+
 /** @brief 设备平台回调，所有访问都经此表进入板级 UART/GPIO。 */
 typedef struct {
     void *ctx;                                                             /**< 原样传给各回调的板级上下文。 */
@@ -39,11 +41,27 @@ typedef struct {
     hd21e_io_t io;            /**< 板级 UART/GPIO 回调。 */
     j232_identity_t identity; /**< 本次上电锁定的安装参数。 */
     uint16_t session;         /**< 本机业务会话号，非零。 */
+    uint32_t scan_lead_us;    /**< 模组提前准备扫描，主控仍使用原始窗口。 */
+    uint32_t scan_drain_us;   /**< 仅收扫描窗预留的模块到主控传输时间，0 表示不预留。 */
     uint32_t boot_timeout_us; /**< 保留字段；当前 F407 初始化不等待 BOOT。 */
 } hd21e_config_t;
 
+/** 只读诊断。协议分项按收到的记录分类，超时快照保留最近一次。 */
+typedef struct {
+    uint32_t boot, window, info, compact, oversize, unknown, identity;
+    uint32_t last_type, last_length, last_value;
+    uint32_t scan_ok, scan_short, scan_late, scan_changed, scan_not_ready, scan_early, scan_max_us;
+    uint32_t first_read, first_other, miss_opcode, send_retries, offer_retries;
+    uint32_t matched, stray, peak_us, read_miss, other_miss;
+    uint32_t miss_length, miss_token, miss_margin, miss_changed, discarded;
+} hd21e_diag_t;
+
 /** @brief 设备运行状态，供调试器和无线工作单元观察。 */
 typedef struct {
+    hd21e_diag_t diag;
+    uint64_t tx_first_us;
+    uint32_t tx_margin;
+    radio_retry_t tx_policy;
     bool installed;
     uint64_t install_retry;
     bool boot_seen;                          /**< 收到兼容的 BOOT 报告。 */
@@ -88,7 +106,6 @@ typedef struct {
     uint64_t tx_retry_us; /**< 下次可重送的最早时刻。 */
     uint32_t tx_first_window;
     uint8_t tx_retries_left;
-    uint32_t tx_retries; /**< 已实际写入串口的读块补发次数。 */
     uint32_t tx_no_result; /**< 已写串口但等待回执超时。 */
     uint32_t tx_not_sent;  /**< 截止时尚未发给模组。 */
     uint32_t tx_rejected;  /**< 模组明确拒绝整帧。 */
