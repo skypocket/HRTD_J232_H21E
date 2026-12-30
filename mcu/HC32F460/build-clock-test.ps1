@@ -1,5 +1,10 @@
 # 派生独立的台架目标，保持原工程和默认频率不变。此脚本不执行下载。
-param([ValidateSet(8,16,32,64)][int[]]$MHz = @(64,32,16,8), [ValidateSet(25600,1000000)][int]$AdcHz = 1000000, [string]$KeilRoot = 'C:\Keil_v5')
+param(
+    [ValidateSet(8,16,32,64)][int[]]$MHz = @(64,32,16,8),
+    [ValidateSet(12800,25600,125000,250000,500000,1000000)][int]$AdcHz = 1000000,
+    [string]$KeilRoot = 'C:\Keil_v5',
+    [switch]$Cache
+)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot 'MDK-ARM'
 $project = Join-Path $dir 'GeneratedClockTest.uvprojx'
@@ -10,6 +15,7 @@ foreach ($target in @($targets.Target)) { [void]$targets.RemoveChild($target) }
 foreach ($rate in $MHz) {
     $name = "Bench_$rate"
     if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
+    if ($Cache) { $name += "_Cache" }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -20,12 +26,13 @@ foreach ($rate in $MHz) {
     if ($cc.Define -notmatch 'ACQ_SYSCLK_MHZ=\d+' -or $cc.Define -notmatch 'ACQ_ADC_RATE_HZ=1000000') { throw 'Check Debug defines' }
     $cc.Define = $cc.Define -replace 'ACQ_SYSCLK_MHZ=\d+', "ACQ_SYSCLK_MHZ=$rate"
     $cc.Define = $cc.Define -replace 'ACQ_ADC_RATE_HZ=1000000', "ACQ_ADC_RATE_HZ=$AdcHz"
+    if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
     [void]$targets.AppendChild($target)
 }
+if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }
 [IO.File]::WriteAllText($project, $xml.OuterXml, [Text.UTF8Encoding]::new($false))
-foreach ($rate in $MHz) {
-    $name = "Bench_$rate"
-    if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
+foreach ($target in $targets.Target) {
+    $name = $target.TargetName
     $out = Join-Path $dir "output\$name"
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     $log = Join-Path $out 'rebuild.log'

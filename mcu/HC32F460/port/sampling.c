@@ -605,7 +605,7 @@ bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample)
     const uint32_t pos     = (CM_DMA1->MONDAR0 - (uint32_t)s_ring) / sizeof(s_ring[0]);
     const uint32_t advance = pos >= s_write ? pos - s_write : RING_FRAMES - s_write + pos;
     if (pos > RING_FRAMES || s_state.frames - frame + s_pending + advance > RING_FRAMES ||
-        sampling_now_us() - s_last_poll / TICKS_PER_US >= RING_FRAMES) {
+        sampling_now_us() - s_last_poll / TICKS_PER_US >= RING_FRAMES * SAMPLING_TICKS_PER_FRAME / TICKS_PER_US) {
         return false;
     }
 #endif

@@ -114,6 +114,13 @@ static void clock_init(void)
     if (EFM_SetWaitCycle(EFM_WAIT_CYCLE3) != LL_OK) {
         Error_Handler();
     }
+#if defined(ACQ_BENCH_CACHE) && ACQ_BENCH_CACHE
+    /* 只用于降频台架对照，保持 Flash 等待周期不变。 */
+    EFM_CacheCmd(ENABLE);
+    __DSB();
+    __ISB();
+    if (!(CM_EFM->FRMC & EFM_FRMC_CACHE)) Error_Handler();
+#endif
     SystemCoreClockUpdate();
     start_xtal();
     (void)CLK_PLLStructInit(&pll);

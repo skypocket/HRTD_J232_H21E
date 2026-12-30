@@ -3,7 +3,8 @@
 param(
     [string]$Mcu = 'COM4', [string]$Client = 'COM14',
     [ValidateSet(1,2,3)][int]$Node = 1, [switch]$Trigger,
-    [string]$Output = (Join-Path $PSScriptRoot '../../build/bench-wave')
+    [string]$Output = (Join-Path $PSScriptRoot '../../build/bench-wave'),
+    [ValidateSet(125000,250000,500000,1000000)][int]$ExpectedRate = 1000000
 )
 $ErrorActionPreference = 'Stop'
 if ($Mcu -eq $Client) { throw 'MCU 和 Client 必须使用不同串口' }
@@ -26,11 +27,12 @@ function Read-BenchLine([string]$Command) {
     return $line
 }
 try {
-    $debug.ReadTimeout = 4000
+    $debug.ReadTimeout = 12000
     $debug.WriteTimeout = 800
     $debug.Open()
     $debug.DiscardInBuffer()
     $timing = Read-BenchLine 'timing'
+    if ($timing -match 'adc_hz=(\d+)' -and [int]$Matches[1] -ne $ExpectedRate) { throw 'ADC1 采样率不符，未触发' }
     if ($timing -notmatch 'frames=([1-9]\d*) epoch=(\d+) restarts=(\d+)') { throw '采样未运行' }
     $epoch = $Matches[2]
     $restart = $Matches[3]
@@ -53,8 +55,8 @@ try {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $wave = $wire.GetMethod('Fetch').Invoke($link,@($show))
     $watch.Stop()
-    if ($wave.Rate -ne 1000000 -or $wave.Id -ne $id -or $wave.Tick -ne $tick -or $wave.Count -ne 7680 -or $wave.Pre -ne 2560 -or
-        $wave.Samples.Length -ne 19456 -or $wave.AuxCount -ne 512 -or $wave.SlowRate -ne 1600) {
+    if ($wave.Rate -ne $ExpectedRate -or $wave.Id -ne $id -or $wave.Tick -ne $tick -or $wave.Count -ne 7680 -or $wave.Pre -ne 2560 -or
+        $wave.Samples.Length -ne 19456 -or $wave.AuxCount -ne 512 -or $wave.AuxPre -ne 128 -or $wave.AuxRate -ne 12800 -or $wave.SlowRate -ne 1600) {
         throw '无线读回的记录身份、触发时标或采样参数不匹配'
     }
     $name = "J232_$([char](64+$Node))_$($id)_$tick"
@@ -74,7 +76,7 @@ try {
         Bytes=$wave.Samples.Length; Blocks=152; ReadRequests=$reads; CloseReply=$closed; DurationMs=$watch.ElapsedMilliseconds
         Continuous=$continuous; Before=$timing; After=$end; File=$dest}
     $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $path 'result.json') -Encoding utf8
-    "id=$id bytes=$($wave.Samples.Length) read=$reads close=$closed ms=$($watch.ElapsedMilliseconds)"
+    "id=$id hz=$($wave.Rate) bytes=$($wave.Samples.Length) read=$reads close=$closed ms=$($watch.ElapsedMilliseconds)"
     if (!$continuous) { throw '传输期间采样纪元改变' }
     if (!$closed) { throw '录波已保存，未观察到关闭应答' }
 } finally {

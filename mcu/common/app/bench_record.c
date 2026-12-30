@@ -1,7 +1,7 @@
 /**
  * @file bench_record.c
  * @brief 外部故障输入的内存录波
- * @details 固定 100 ms 前窗、200 ms 后窗。定位取 TIM2 硬件边沿和采样锚。
+ * @details 前后窗点数固定，时长由采样率决定。按触发时标与首点时标定位。
  * @version 0.1.0
  * @date 2026-12-16
  * @author OpenAI Codex（无员工工号）

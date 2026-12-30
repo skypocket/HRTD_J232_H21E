@@ -13,7 +13,7 @@ enum {
     UART_RING_US       = UART_RING * 10U,
     UART_TX_TIMEOUT_MS = 5U
 };
-/* 不高于 32 MHz 时将 1 MS/s 主环专用的 DMA1 与 USART1 收发隔离。 */
+/* 不高于 32 MHz 时将 ADC1 直写录波环专用的 DMA1 与 USART1 收发隔离。 */
 #if ACQ_ADC_FAST && ACQ_SYSCLK_MHZ <= 32
 #define UART_RX_DMA CM_DMA2
 #define UART_RX_EVENT AOS_DMA2_1

@@ -55,17 +55,20 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 ## 采样与时标
 
-在 Keil 的 `Options for Target → C/C++ → Define` 中设置 `ACQ_ADC_RATE_HZ` 后全量构建。省略该宏时使用 [port/adc_config.h](port/adc_config.h) 的默认值。三档固定使用 PA1，PGA1 以 AVSS 为参考，默认增益为 `ADC_PGA_GAIN_2`。按芯片数据手册的 PGA 输入范围，AVCC 为 3.3 V 时，2 倍增益下建议将 PA1 信号控制在 0.165～1.485 V。
+在 Keil 的 `Options for Target → C/C++ → Define` 中设置 `ACQ_ADC_RATE_HZ` 后全量构建。省略该宏时使用 [port/adc_config.h](port/adc_config.h) 的默认值。各档固定使用 PA1，PGA1 以 AVSS 为参考，默认增益为 `ADC_PGA_GAIN_2`。按芯片数据手册的 PGA 输入范围，AVCC 为 3.3 V 时，2 倍增益下建议将 PA1 信号控制在 0.165～1.485 V。
 
 | Keil Define | 标称采样率 | 每点 Timer6 计数 | 录波环时长 | 故障前／后时长 |
 | --- | --- | --- | --- | --- |
 | `ACQ_ADC_RATE_HZ=1000000` | 1 MS/s | 16 | 61.44 ms | 2.56／5.12 ms |
-| `ACQ_ADC_RATE_HZ=25600`（默认） | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
+| `ACQ_ADC_RATE_HZ=500000` | 500 kS/s | 32 | 122.88 ms | 5.12／10.24 ms |
+| `ACQ_ADC_RATE_HZ=250000` | 250 kS/s | 64 | 245.76 ms | 10.24／20.48 ms |
+| `ACQ_ADC_RATE_HZ=125000` | 125 kS/s | 128 | 491.52 ms | 20.48／40.96 ms |
+| `ACQ_ADC_RATE_HZ=25600`（宏缺省） | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
 | `ACQ_ADC_RATE_HZ=12800` | 12.8 kS/s | 1250 | 4.8 s | 200／400 ms |
 
-在工程根目录运行 `./mcu/HC32F460/build-clock-test.ps1` 分别生成 64、32、16、8 MHz 的 1 MS/s 直烧台架镜像，输出到 `MDK-ARM/output/Bench_*`。脚本只编译，不下载。加 `-MHz 8 -AdcHz 25600` 可生成低速对照档。请勿在已部署引导器的板上直接写入这些从零地址开始的测试镜像。见[降频与录波上传测试](../../DESIGN.md#降频与录波上传测试)。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 每 61.44 ms 回绕时及无线收发期间有无丢点。
+在工程根目录运行 `./mcu/HC32F460/build-clock-test.ps1` 分别生成 64、32、16、8 MHz 的 1 MS/s 直烧台架镜像，输出到 `MDK-ARM/output/Bench_*`。脚本只编译，不下载。加 `-MHz 16 -AdcHz 500000 -Cache` 生成降采样、开启 Flash 缓存的对照档。省略 `-Cache` 保持原有缓存设置。请勿在已部署引导器的板上直接写入这些从零地址开始的测试镜像。见[降频与录波上传测试](../../DESIGN.md#降频与录波上传测试)。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 环回绕时及无线收发期间有无丢点。
 
-三路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。1 MS/s 档下，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在该档约每 71.6 分钟触发一次采样重启。
+三路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。125 kS/s 至 1 MS/s 各档，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在 1 MS/s 档约每 71.6 分钟触发一次采样重启。
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。各档使用外部 8 MHz 晶体驱动 MPLL。救援引导器保留独立的片内 HRC。
 

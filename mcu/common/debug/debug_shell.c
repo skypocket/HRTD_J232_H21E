@@ -101,17 +101,17 @@ static void command_timing(debug_shell_t *shell, const char *args)
         [SAMPLING_RESTART_COPY_OVERLAP] = "copy_overlap"};
     sampling_state_t state = {0};
     const board_uart_stats_t uart = board_uart_stats();
-    char text[352];
+    char text[384];
     sampling_get_state(&state);
     (void)snprintf(text, sizeof(text),
-                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu dma_src=%lu\r\n",
+                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu dma_src=%lu adc_hz=%lu\r\n",
                    (unsigned long)state.pps_count, (unsigned long long)state.pps_period_ticks,
                    (unsigned long)state.pps_rejected, (unsigned long)state.frames,
                    (unsigned long)state.epoch, (unsigned long)state.restarts,
                    s_reasons[state.restart_reason], (unsigned long)state.restart_gap_us,
                    board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", (unsigned)ACQ_SYSCLK_MHZ,
                    (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted,
-                   (unsigned long)state.dma_error);
+                   (unsigned long)state.dma_error, (unsigned long)ACQ_ADC_RATE_HZ);
     shell_write(shell, text);
 }
 #endif
