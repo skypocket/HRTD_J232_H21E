@@ -31,6 +31,8 @@
 #define GPIO_PIN_RESET        0U
 /** @brief 初始化板级时钟及业务引脚，返回后才启动采集。 */
 void board_init(void);
+/** @brief 读取 CMU 的系统时钟选择、MPLL 输入源及两级稳定标志。 */
+bool board_clock_xtal_ready(void);
 #if CONFIG_DEBUG_SHELL
 /** @brief 推进 USART3 调试应答，每次最多提交一个字节到硬件。 */
 void board_debug_uart_service(void);

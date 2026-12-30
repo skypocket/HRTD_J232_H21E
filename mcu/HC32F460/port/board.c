@@ -63,7 +63,35 @@ void board_debug_uart_service(void)
 }
 #endif
 
-/** @brief 从片内 HRC 产生选定的 HCLK，并配置采样及串口所需的外设时钟。 */
+_Static_assert(XTAL_VALUE == 8000000UL, "HC32F460 board requires an 8 MHz crystal");
+
+/** @brief 启动 PH0、PH1 之间的无源晶体。DDL 按循环次数等待，超时后再限时检查稳定标志。 */
+static void start_xtal(void)
+{
+    const stc_clock_xtal_init_t xtal = {
+        .u8State      = CLK_XTAL_ON,
+        .u8Drv        = CLK_XTAL_DRV_ULOW,
+        .u8Mode       = CLK_XTAL_MD_OSC,
+        .u8SuperDrv   = CLK_XTAL_SUPDRV_ON,
+        .u8StableTime = CLK_XTAL_STB_16MS,
+    };
+    const int32_t result = CLK_XtalInit(&xtal);
+    if (result != LL_OK && result != LL_ERR_TIMEOUT) Error_Handler();
+    for (uint32_t i = 0U; i < 50U; ++i) {
+        if (CLK_GetStableStatus(CLK_STB_FLAG_XTAL) == SET) return;
+        DDL_DelayMS(1U);
+    }
+    Error_Handler();
+}
+
+bool board_clock_xtal_ready(void)
+{
+    return (CM_CMU->CKSWR & CMU_CKSWR_CKSW) == CLK_SYSCLK_SRC_PLL &&
+           ((CM_CMU->PLLCFGR & CMU_PLLCFGR_PLLSRC) >> CMU_PLLCFGR_PLLSRC_POS) == CLK_PLL_SRC_XTAL &&
+           CLK_GetStableStatus(CLK_STB_FLAG_XTAL) == SET && CLK_GetStableStatus(CLK_STB_FLAG_PLL) == SET;
+}
+
+/** @brief 由外部 8 MHz 晶体驱动 MPLL，保持采样定时器、ADC 和串口的原有分频。 */
 static void clock_init(void)
 {
     stc_clock_pll_init_t pll = {0};
@@ -86,18 +114,12 @@ static void clock_init(void)
     if (EFM_SetWaitCycle(EFM_WAIT_CYCLE3) != LL_OK) {
         Error_Handler();
     }
-    if (CLK_HrcCmd(ENABLE) != LL_OK) {
-        Error_Handler();
-    }
-    /* 模板根据 ICG 配置读出 16 或 20 MHz，两个档位统一使用 4 MHz PLL 输入。 */
     SystemCoreClockUpdate();
-    if (HRC_VALUE != 16000000UL && HRC_VALUE != 20000000UL) {
-        Error_Handler();
-    }
+    start_xtal();
     (void)CLK_PLLStructInit(&pll);
     pll.u8PLLState       = CLK_PLL_ON;
-    pll.PLLCFGR_f.PLLSRC = CLK_PLL_SRC_HRC;
-    pll.PLLCFGR_f.PLLM   = HRC_VALUE / 4000000UL - 1U;
+    pll.PLLCFGR_f.PLLSRC = CLK_PLL_SRC_XTAL;
+    pll.PLLCFGR_f.PLLM   = 2U - 1U; /* XTAL 8 MHz / 2 = 4 MHz。 */
     pll.PLLCFGR_f.PLLN   = 63U;
     /* PLL VCO 固定为标称 256 MHz，通过 P 输出分频选择 SYSCLK。 */
     pll.PLLCFGR_f.PLLP = 256U / pll_output_mhz - 1U;
@@ -143,6 +165,8 @@ static void clock_init(void)
     }
 #endif
     SystemCoreClockUpdate();
+    /* OTA 引导器救援串口使用 HRC。确认切换成功后才关闭 HRC。 */
+    if (!board_clock_xtal_ready() || CLK_HrcCmd(DISABLE) != LL_OK) Error_Handler();
     const uint32_t hclk_hz = CLK_GetBusClockFreq(CLK_BUS_HCLK);
     if (hclk_hz != ACQ_SYSCLK_MHZ * 1000000UL || SysTick_Config(hclk_hz / 1000U) != 0U) {
         Error_Handler();

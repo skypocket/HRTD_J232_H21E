@@ -19,7 +19,7 @@
 
 enum {
     SAMPLING_TICK_HZ         = 16000000U,               /**< Timer6 采样与捕获共用的标称计数频率。 */
-    SAMPLING_PPS_TOLERANCE   = SAMPLING_TICK_HZ / 125U, /**< HRC 台架整秒容差 ±8 ms。 */
+    SAMPLING_PPS_TOLERANCE   = SAMPLING_TICK_HZ / 125U, /**< 台架 PPS 整秒容差 ±8 ms。 */
     SAMPLING_TICKS_PER_FRAME = SAMPLING_TICK_HZ / ACQ_ADC_RATE_HZ,
     SAMPLING_HALF_FRAMES     = 256U,
     AUX_CHANNELS             = 4U,
