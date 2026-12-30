@@ -22,7 +22,7 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
 {
     const bench_record_t *w = src->wave;
     const uint8_t *p        = m->body;
-    if (s->id != 0U && now >= s->expiry) *s = (transfer_t){0};
+    if ((s->id || s->closed_id) && now >= s->expiry) *s = (transfer_t){0};
     if (m->opcode == J232_ID_GET || m->opcode == J232_ID_SET) {
         if (s->id || (m->opcode == J232_ID_SET &&
             (src->pending || w->state == BENCH_RECORD_PENDING || update_parameters_blocked()))) return J232_BUSY;
@@ -82,7 +82,11 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
         if (s->maintenance || (s->id && s->record != rec)) return J232_BUSY;
         if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES || w->consumed_fault != rec ||
             j232_read_le32(p + 8) != total_bytes(src->aux != NULL)) return J232_CHANGED;
-        if (!s->id) *s = (transfer_t){0};
+        /* Client 提交 CLOSE 即释放路由。若应答丢失，工作台先用原任务恢复路由。 */
+        const bool replay = s->closed_id == id && s->closed_session == session &&
+                            s->record == rec && s->closed_tick == w->event_tick &&
+                            s->aux == (src->aux != NULL);
+        if (!s->id && !replay) *s = (transfer_t){0};
         s->record = rec;
         dst[0] = 1U; /* 支持带录波号和时间戳的完整读回确认。 */
         *n = 1U;
@@ -98,12 +102,17 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
                 j232_read_le32(p + 4) != w->consumed_fault ||
                 j232_read_le32(p + 8) != (uint32_t)w->event_tick ||
                 j232_read_le32(p + 12) != (uint32_t)(w->event_tick >> 32U)) return J232_CHANGED;
-            if (!s->id) return s->closed_session == session && s->closed_id == id ? J232_OK : J232_DENIED;
+            if (!s->id) return s->closed_session == session && s->closed_id == id &&
+                               s->record == w->consumed_fault && s->closed_tick == w->event_tick ? J232_OK : J232_DENIED;
             if (s->record != w->consumed_fault || s->aux != (src->aux != NULL)) return J232_CHANGED;
             const uint32_t blocks = (total_bytes(s->aux) + J232_BLOCK - 1U) / J232_BLOCK;
             for (uint32_t i = 0; i < blocks; ++i)
                 if (!(s->served[i / 8U] & (1U << (i % 8U)))) return J232_DENIED;
-            *s = (transfer_t){.closed_id = id, .closed_session = session};
+            s->closed_id = id;
+            s->closed_session = session;
+            s->closed_tick = w->event_tick;
+            s->expiry = now + J232_IDLE_US;
+            s->id = 0U;
             return J232_OK;
         }
         if (!s->id) return J232_DENIED;

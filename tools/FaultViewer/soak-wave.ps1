@@ -3,6 +3,7 @@
 param(
     [string]$Mcu = 'COM4', [string]$Client = 'COM14',
     [ValidateSet(1,2,3)][int]$Node = 1,
+    [ValidateSet(32,64)][int]$ExpectedMHz = 32,
     [ValidateRange(1,10000)][int]$Rounds = 76,
     [ValidateRange(15,3600)][int]$IntervalSec = 60,
     [Parameter(Mandatory)][string]$Output
@@ -41,7 +42,7 @@ for ($i=1; $i -le $Rounds; ++$i) {
     try {
         $s = Read-SoakTiming
         $s | Set-Content -LiteralPath "$dir/start.txt" -Encoding utf8
-        if ((Get-Field $s 'adc_hz') -ne 1000000 -or (Get-Field $s 'hclk_mhz') -ne 32) { throw '目标配置不匹配' }
+        if ((Get-Field $s 'adc_hz') -ne 1000000 -or (Get-Field $s 'hclk_mhz') -ne $ExpectedMHz) { throw '目标配置不匹配' }
         $trigger = (Get-Field $s 'unread') -eq 0
         if ($trigger -and (Get-Field $s 'dead_ms') -gt 0) { throw '仍处于死区' }
         $flags = @()
@@ -63,7 +64,7 @@ for ($i=1; $i -le $Rounds; ++$i) {
         $failed++
     }
     [pscustomobject]@{Round=$i;Start=$start;End=(Get-Date -Format o);Trigger=$trigger;Pass=$ok;Error=$why} |
-        Export-Csv -LiteralPath "$root/rounds.csv" -Encoding utf8BOM -NoTypeInformation -Append
+        Export-Csv -LiteralPath "$root/rounds.csv" -Encoding utf8BOM -Append
     if (!$ok -or $i % 5 -eq 0 -or $i -eq 1) { Write-Output "$i/$Rounds ok=$ok failures=$failed $why" }
 }
 if ($failed) { throw "共 $failed 轮未通过，检查 rounds.csv 及各轮 bench.log。" }

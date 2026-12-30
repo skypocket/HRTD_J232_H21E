@@ -163,11 +163,12 @@ static bool arm_aux(void)
  * @param[in] first 首个待处理帧。 @param[in] end 已完成帧的后一位置。 */
 static void check_aux_trigger(uint64_t first, uint64_t end)
 {
-    const uint32_t mask = setting(CFG_TRIGGER);
-    if (!mask || first < (AUX_PRE + SLOW_FIRST) * SLOW_DIV || end <= first || end - first > 128U) return;
-    sampling_state_t state = {0};
-    sampling_get_state(&state);
     static bool above;
+    const uint32_t mask = setting(CFG_TRIGGER);
+    if (!mask || first < (AUX_PRE + SLOW_FIRST) * SLOW_DIV || end <= first || end - first > 128U) {
+        above = false;
+        return;
+    }
     for (uint64_t i = first; i < end; ++i) {
         const uint64_t tick = s_aux_start + (i + 1U) * AUX_TICKS;
         const bool trip = ((mask & 1U) && aux_trip(s_aux, (uint32_t)i, 2U, setting(CFG_VOLT_STEP), setting(CFG_VOLT_PP))) ||
@@ -176,7 +177,8 @@ static void check_aux_trigger(uint64_t first, uint64_t end)
         above = trip;
         if (!rising) continue;
         const uint32_t key = os_lock();
-        if (state.fault_count == s_state.fault_count) (void)publish_fault(tick);
+        /* PB0 抢先时或同批次再次越限时仍需统计被抑制的边沿。 */
+        (void)publish_fault(tick);
         os_unlock(key);
     }
 }

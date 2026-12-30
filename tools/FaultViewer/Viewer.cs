@@ -6,7 +6,7 @@ using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("0.7.3.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.4.0")]
 
 namespace J232
 {
@@ -393,6 +393,7 @@ internal sealed partial class Viewer : Form
                         Report("读取成功，保存失败。" + ex.Message);
                     }
                 }
+                if (result.ConfirmWarning != null) Report(result.ConfirmWarning);
             }
             else if (image != null)
                 log.Note(status.Text);

@@ -115,6 +115,7 @@ try {
         Assert-ClockStep $idle 8 2
     }
     if (!$continuous) { throw '传输期间采样纪元改变' }
+    if ($wave.ConfirmWarning) { throw $wave.ConfirmWarning }
     if (!$closed) { throw '录波已保存，未观察到关闭应答' }
 } finally {
     try {

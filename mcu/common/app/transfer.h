@@ -15,6 +15,7 @@ typedef struct {
     uint8_t served[19]; /**< 152 块逐块去重，只有全部提供后才能确认。 */
     uint32_t closed_id; /**< 完整确认的应答重发缓存。 */
     uint16_t closed_session;
+    uint64_t closed_tick; /**< 同会话恢复授权时防止沿用不同录波的分块位图。 */
     bool aux;         /**< 本次记录包含完整四路快照。 */
 } transfer_t;
 typedef struct {

@@ -227,7 +227,7 @@ internal sealed partial class Viewer
                     return 4;
                 var wave = w.Fetch((i, s) =>
                                    {});
-                if (wave.Id != 23 || wave.Read(0, 7679) != 3583 || wave.Read(4, 511) != 2047) return 3;
+                if (wave.ConfirmWarning != null || wave.Id != 23 || wave.Read(0, 7679) != 3583 || wave.Read(4, 511) != 2047) return 3;
                 CheckWave(wave, log.Folder);
                 Snapshot snapshot = null;
                 Bench.Monitor(w, log.Folder, CancellationToken.None, 250, false, (data, when) => snapshot = data);

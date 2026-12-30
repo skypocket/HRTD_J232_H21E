@@ -118,6 +118,15 @@ static void confirm_tests(void)
     j232_write_le32(p + 8, 19456);
     assert(transfer_handle(&state, &src, 2, 9, &m, reply) == 2);
     m.opcode = J232_CLOSE;
+    m.length = 16;
+    j232_write_le32(p + 8, 7);
+    assert(transfer_handle(&state, &src, 2, 10, &m, reply) == 1 && reply[0] == J232_OK);
+    assert(transfer_handle(&state, &src, 2, 10 + J232_IDLE_US, &m, reply) == 1 && reply[0] == J232_DENIED);
+    m.opcode = J232_GRANT;
+    m.length = 12;
+    j232_write_le32(p + 8, 19456);
+    assert(transfer_handle(&state, &src, 2, 11 + J232_IDLE_US, &m, reply) == 2);
+    m.opcode = J232_CLOSE;
     m.length = 4;
     assert(transfer_handle(&state, &src, 2, 10, &m, reply) == 1 && reply[0] == J232_OK);
     assert(!state.id && !state.closed_id);
@@ -257,7 +266,21 @@ static void exchange(void)
     }
     uint8_t wire[H21E_UART_FRAME_MAX] = {0};
     size                              = h21e_encode_uart(&s_up, wire);
-    if (s_seq == 5U || s_seq == 180U) wire[size - 1U] ^= 1U;
+    static bool dropped_confirm;
+    if (!dropped_confirm && msg.opcode == J232_CLOSE && msg.length == 16U) {
+        dropped_confirm = true;
+        wire[size - 1U] ^= 1U; /* 首次完整确认应答损坏，重发应幂等成功。 */
+    }
+    /* 按操作注入故障，避免新增恢复请求后误伤不可重试的身份切换。 */
+    static bool dropped_read, dropped_write;
+    if (msg.opcode == J232_READ && !dropped_read) {
+        dropped_read = true;
+        wire[size - 1U] ^= 1U;
+    }
+    if (msg.opcode == J232_WRITE && !dropped_write) {
+        dropped_write = true;
+        wire[size - 1U] ^= 1U;
+    }
     printf("AA0001");
     for (size_t i = 0; i < size; ++i) printf("%02X", wire[i]);
     putchar('\n');

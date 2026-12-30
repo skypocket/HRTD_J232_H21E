@@ -19,6 +19,7 @@ internal sealed class Wave
         return (index - (ch == 0 ? Pre : AuxPre)) * 1000.0 / Hz(ch) + PhaseMs(ch);
     }
     public readonly ulong Tick;
+    public string ConfirmWarning;
     public readonly int Count, Pre, AuxCount, AuxPre;
     public readonly byte[] Header, Samples;
     public Wave(byte[] header)
@@ -481,8 +482,37 @@ internal sealed class Wire : IDisposable
             }
             if (grant.Length == 1)
             {
-                Call(0x43, Words(id, wave.Id, (uint)wave.Tick, (uint)(wave.Tick >> 32)));
-                confirmed = true;
+                // Client 提交关闭请求后就会释放路由，丢应答时必须恢复原授权。
+                var ack = Words(id, wave.Id, (uint)wave.Tick, (uint)(wave.Tick >> 32));
+                try
+                {
+                    for (int attempt = 0; ; ++attempt)
+                    {
+                        try
+                        {
+                            if (attempt != 0)
+                            {
+                                var again = Call(0x41, Words(id, wave.Id, (uint)wave.Samples.Length), 2);
+                                if (again.Length != 1 || again[0] != 1)
+                                    throw new InvalidDataException("未恢复完整确认授权");
+                            }
+                            Call(0x43, ack, 1);
+                            confirmed = true;
+                            break;
+                        }
+                        catch (TimeoutException)
+                        {
+                            if (attempt >= 2) throw;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is InvalidDataException || ex is TimeoutException ||
+                          ex is OperationCanceledException || ex is InvalidOperationException)) throw;
+                    wave.ConfirmWarning = "录波已读齐，未能核实设备确认。请保留本次数据并核对 unread。 " + ex.Message;
+                    if (trace != null) trace.Note(wave.ConfirmWarning);
+                }
             }
             return wave;
         }
