@@ -13,6 +13,9 @@
 #include "j232_transfer.h"
 #ifdef HC32F460
 #include "transfer.h"
+#if ACQ_BENCH_BOOST
+#include "main.h"
+#endif
 #include "settings.h"
 #include "hrtd_j232_version.h"
 #include "update.h"
@@ -590,6 +593,46 @@ static uint64_t s_transfer_until;
 static uint64_t s_stream_window;
 static uint32_t s_link_epoch;
 
+#if ACQ_BENCH_BOOST
+static uint64_t s_boost_until;
+
+/** @brief 8 MHz 下先定位触发。等待 ADC2 慢窗，升频后在原环重装前完成主窗复制。 */
+static void service_boost(void)
+{
+    bench_record_t *r = &s_bench_record;
+    const uint64_t now = sampling_now_us();
+    const bool high = board_hclk_mhz() == 32U;
+    if (high || r->state != BENCH_RECORD_PENDING) {
+        const uint32_t previous = r->consumed_fault;
+        bench_record_service(r);
+        if (high && previous != r->consumed_fault) s_boost_until = now + J232_IDLE_US;
+    }
+    if (s_transfer.maintenance) return;
+    if (r->state == BENCH_RECORD_PENDING) {
+        const uint64_t event_us = r->event_tick / (SAMPLING_TICK_HZ / 1000000U);
+        if (high || now < event_us + 250000U) return;
+        sampling_state_t state;
+        sampling_get_state(&state);
+        if (state.epoch != r->epoch || state.restarts != r->restart_at_trigger ||
+            state.fault_count != r->consumed_fault ||
+            now >= event_us + 400000U) {
+            r->state = BENCH_RECORD_GAP;
+            return;
+        }
+        if (!sampling_switch_begin(true, r->consumed_fault)) return;
+        for (unsigned i = 0; i < BENCH_RECORD_FRAMES / SAMPLING_HALF_FRAMES + 1U &&
+             r->state == BENCH_RECORD_PENDING; ++i) bench_record_service(r);
+        if (r->state == BENCH_RECORD_PENDING || !sampling_slow_phase(r->event_tick))
+            r->state = BENCH_RECORD_GAP;
+        sampling_switch_end();
+        s_boost_until = now + J232_IDLE_US;
+        return;
+    }
+    const bool want = now < s_boost_until || (s_transfer.id && now < s_transfer.expiry);
+    if (want != high && sampling_switch_begin(want, r->consumed_fault)) sampling_switch_end();
+}
+#endif
+
 #if CONFIG_DEBUG_SHELL
 /** @brief 测试触发复用故障录波路径，活动传输期间拒绝覆盖。 */
 static void shell_record(bool trigger, char *out, size_t capacity)
@@ -663,6 +706,10 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
         .pending = s_bench_record.event_tick && now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U};
     uint8_t body[160]                   = {0};
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
+#if ACQ_BENCH_BOOST
+    if (n && body[0] == J232_OK && m->opcode >= J232_OFFER && m->opcode <= J232_CLOSE)
+        s_boost_until = now + (m->opcode == J232_CLOSE ? 1200000U : J232_IDLE_US);
+#endif
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
     const radio_tx_meta_t meta          = {.session = session, .source = acq_identity().node, .destination = 0U, .message_id = (uint16_t)seq};
@@ -871,7 +918,11 @@ void acq_app_step(void)
 #if CONFIG_TEST_WIRED_PPS
     service_wired_pps();
 #endif
+#if ACQ_BENCH_BOOST
+    service_boost();
+#else
     bench_record_service(&s_bench_record);
+#endif
     radio_service();
     service_status_led();
 #ifdef HC32F460

@@ -98,10 +98,11 @@ static void command_timing(debug_shell_t *shell, const char *args)
         [SAMPLING_RESTART_BACKLOG]      = "backlog",
         [SAMPLING_RESTART_DMA]          = "dma",
         [SAMPLING_RESTART_COUNTER]      = "frame_counter",
-        [SAMPLING_RESTART_COPY_OVERLAP] = "copy_overlap"};
+        [SAMPLING_RESTART_COPY_OVERLAP] = "copy_overlap",
+        [SAMPLING_RESTART_CLOCK]        = "clock"};
     sampling_state_t state = {0};
     const board_uart_stats_t uart = board_uart_stats();
-    char text[384];
+    char text[416];
     sampling_get_state(&state);
     (void)snprintf(text, sizeof(text),
                    "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu dma_src=%lu adc_hz=%lu\r\n",
@@ -109,9 +110,13 @@ static void command_timing(debug_shell_t *shell, const char *args)
                    (unsigned long)state.pps_rejected, (unsigned long)state.frames,
                    (unsigned long)state.epoch, (unsigned long)state.restarts,
                    s_reasons[state.restart_reason], (unsigned long)state.restart_gap_us,
-                   board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", (unsigned)ACQ_SYSCLK_MHZ,
+                   board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", board_hclk_mhz(),
                    (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted,
                    (unsigned long)state.dma_error, (unsigned long)ACQ_ADC_RATE_HZ);
+#if ACQ_BENCH_BOOST
+    const size_t n = strlen(text);
+    if (n >= 2U) (void)snprintf(text + n - 2U, sizeof(text) - n + 2U, " switches=%lu\r\n", (unsigned long)sampling_switch_count());
+#endif
     shell_write(shell, text);
 }
 #endif

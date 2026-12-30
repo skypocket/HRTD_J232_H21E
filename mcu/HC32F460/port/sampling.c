@@ -417,6 +417,45 @@ static bool arm_acquisition(uint64_t start)
 
 static bool s_maintenance;
 
+#if ACQ_BENCH_BOOST
+static uint32_t s_switches;
+
+uint32_t sampling_switch_count(void)
+{
+    return s_switches;
+}
+
+/** @brief 主循环独占。先停两个触发源，保留 DMA 写游标供原纪元最后一轮复制校验。 */
+bool sampling_switch_begin(bool high, uint32_t consumed)
+{
+    if (!s_active || !s_state.frames || s_maintenance || !board_clock_idle() ||
+        DMA_GetErrStatus(CM_DMA1, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET ||
+        DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) return false;
+    const uint32_t key = os_lock();
+    if (consumed != s_state.fault_count || s_aux_seen != consumed ||
+        (CM_TMR6_2->STFLR & TMR6_FLAG_MATCH_B) != 0U) {
+        os_unlock(key);
+        return false;
+    }
+    TMR6_Stop(CM_TMR6_1);
+    TMR6_Stop(CM_TMR6_3);
+    board_clock_switch(high);
+    ++s_switches;
+    os_unlock(key);
+    return true;
+}
+
+/** @brief 跨时钟间隙禁止拼接。重装 DMA，从新的硬件比较点建立下一纪元。 */
+void sampling_switch_end(void)
+{
+    stop_acquisition(sampling_now_us() * TICKS_PER_US, SAMPLING_RESTART_CLOCK);
+    const uint64_t now = sampling_now_us() * TICKS_PER_US;
+    s_seen_pps = s_state.pps_count;
+    if (!arm_acquisition(now + SAMPLING_TICK_HZ / 400U))
+        stop_acquisition(now, SAMPLING_RESTART_ARM);
+}
+#endif
+
 #if CONFIG_DEBUG_SHELL
 /** @brief 主循环调用，与 PB0 中断互斥，不覆盖未消费的硬件事件。 */
 uint32_t sampling_test_trigger(uint32_t consumed)

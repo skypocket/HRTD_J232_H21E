@@ -68,6 +68,8 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 在工程根目录运行 `./mcu/HC32F460/build-clock-test.ps1` 分别生成 64、32、16、8 MHz 的 1 MS/s 直烧台架镜像，输出到 `MDK-ARM/output/Bench_*`。脚本只编译，不下载。加 `-MHz 16 -AdcHz 500000 -Cache` 生成降采样、开启 Flash 缓存的对照档。省略 `-Cache` 保持原有缓存设置。请勿在已部署引导器的板上直接写入这些从零地址开始的测试镜像。见[降频与录波上传测试](../../DESIGN.md#降频与录波上传测试)。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 环回绕时及无线收发期间有无丢点。
 
+动态档单独执行 `./mcu/HC32F460/build-clock-test.ps1 -Boost`，生成 `Bench_8_125000_Cache_Boost`。该直烧 Debug 档固定 ADC1 为 125 kS/s，8 MHz 下等故障后窗，32 MHz 下完成复制与上传。用 `./tools/FaultViewer/bench-wave.ps1 -Trigger -Boost` 测试完整往返。切换会短暂停采，每次分频切换都要建立新纪元，不能用于要求相邻故障无缝采集的场合。参见[动态升降频](../../DESIGN.md#动态升降频)。
+
 三路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。125 kS/s 至 1 MS/s 各档，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在 1 MS/s 档约每 71.6 分钟触发一次采样重启。
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。各档使用外部 8 MHz 晶体驱动 MPLL。救援引导器保留独立的片内 HRC。

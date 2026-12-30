@@ -3,9 +3,16 @@ param(
     [ValidateSet(8,16,32,64)][int[]]$MHz = @(64,32,16,8),
     [ValidateSet(12800,25600,125000,250000,500000,1000000)][int]$AdcHz = 1000000,
     [string]$KeilRoot = 'C:\Keil_v5',
-    [switch]$Cache
+    [switch]$Cache,
+    [switch]$Boost
 )
 $ErrorActionPreference = 'Stop'
+if ($Boost) {
+    if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(8) }
+    if (!$PSBoundParameters.ContainsKey('AdcHz')) { $AdcHz = 125000 }
+    if ($MHz.Count -ne 1 -or $MHz[0] -ne 8 -or $AdcHz -ne 125000) { throw 'Boost requires 8 MHz and 125 kS/s' }
+    $Cache = $true
+}
 $dir = Join-Path $PSScriptRoot 'MDK-ARM'
 $project = Join-Path $dir 'GeneratedClockTest.uvprojx'
 [xml]$xml = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dir 'ACQ_HC32F460.uvprojx')
@@ -16,6 +23,7 @@ foreach ($rate in $MHz) {
     $name = "Bench_$rate"
     if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
     if ($Cache) { $name += "_Cache" }
+    if ($Boost) { $name += "_Boost" }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -27,6 +35,7 @@ foreach ($rate in $MHz) {
     $cc.Define = $cc.Define -replace 'ACQ_SYSCLK_MHZ=\d+', "ACQ_SYSCLK_MHZ=$rate"
     $cc.Define = $cc.Define -replace 'ACQ_ADC_RATE_HZ=1000000', "ACQ_ADC_RATE_HZ=$AdcHz"
     if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
+    if ($Boost) { $cc.Define += ",ACQ_BENCH_BOOST=1" }
     [void]$targets.AppendChild($target)
 }
 if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }

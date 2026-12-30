@@ -91,11 +91,43 @@ bool board_clock_xtal_ready(void)
            CLK_GetStableStatus(CLK_STB_FLAG_XTAL) == SET && CLK_GetStableStatus(CLK_STB_FLAG_PLL) == SET;
 }
 
+unsigned board_hclk_mhz(void)
+{
+    return HCLK_VALUE / 1000000UL;
+}
+
+#if ACQ_BENCH_BOOST
+bool board_clock_idle(void)
+{
+    return (CM_USART1->SR & USART_FLAG_TX_CPLT) && (CM_USART3->SR & USART_FLAG_TX_CPLT);
+}
+
+/** @brief 仅在采样定时器停下、串口发完且中断锁定时调用。DDL 按 RM 4.8.2 门控并恢复外设。
+ * SystemCoreClock 在该 DDL 表示 SYSCLK，HCLK_VALUE 再读取实际分频。 */
+void board_clock_switch(bool high)
+{
+    const uint32_t div = high ? CLK_HCLK_DIV1 : CLK_HCLK_DIV4;
+    const uint32_t saved = CM_CMU->SCFGR & ~CLK_BUS_HCLK;
+    SysTick->CTRL = 0U;
+    CLK_SetClockDiv(CLK_BUS_HCLK, div);
+    __DSB();
+    __ISB();
+    if (CM_CMU->SCFGR != (saved | div) || board_hclk_mhz() != (high ? 32U : 8U)) Error_Handler();
+    SysTick->LOAD = HCLK_VALUE / 1000U - 1U;
+    SysTick->VAL = 0U;
+    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_TICKINT_Msk | SysTick_CTRL_ENABLE_Msk;
+}
+#endif
+
 /** @brief 由外部 8 MHz 晶体驱动 MPLL，保持采样定时器、ADC 和串口的原有分频。 */
 static void clock_init(void)
 {
     stc_clock_pll_init_t pll = {0};
-#if ACQ_SYSCLK_MHZ == 8
+#if ACQ_BENCH_BOOST
+    const uint32_t pll_output_mhz = 32U;
+    const uint32_t div = CLK_HCLK_DIV4 | CLK_EXCLK_DIV8 | CLK_PCLK0_DIV2 |
+                         CLK_PCLK1_DIV4 | CLK_PCLK2_DIV4 | CLK_PCLK3_DIV4 | CLK_PCLK4_DIV4;
+#elif ACQ_SYSCLK_MHZ == 8
     /* SYSCLK 保持 16 MHz。CPU 和控制总线降频，Timer6 保持 16 MHz。 */
     const uint32_t pll_output_mhz = 16U;
     const uint32_t div            = CLK_HCLK_DIV2 | CLK_EXCLK_DIV4 | CLK_PCLK0_DIV1 |
@@ -148,7 +180,7 @@ static void clock_init(void)
     const uint32_t peripheral_clocks = CLK_BUS_EXCLK | CLK_BUS_PCLK0 | CLK_BUS_PCLK1 |
                                        CLK_BUS_PCLK2 | CLK_BUS_PCLK3 | CLK_BUS_PCLK4;
     CLK_SetClockDiv(peripheral_clocks, div & peripheral_clocks);
-    CLK_SetClockDiv(CLK_BUS_HCLK, CLK_HCLK_DIV2);
+    CLK_SetClockDiv(CLK_BUS_HCLK, div & CLK_BUS_HCLK);
     if ((CM_CMU->SCFGR & (peripheral_clocks | CLK_BUS_HCLK)) != div) {
         Error_Handler();
     }

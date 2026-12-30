@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum {
-    UART_RING          = ACQ_ADC_FAST ? 2048U : 1024U,
+    UART_RING          = ACQ_BENCH_BOOST ? 8192U : (ACQ_ADC_FAST ? 2048U : 1024U),
     UART_RING_US       = UART_RING * 10U,
     UART_TX_TIMEOUT_MS = 5U
 };
@@ -24,7 +24,12 @@ enum {
 #define UART_TX_DMA_ERRORS (DMA_FLAG_TRANS_ERR_CH3 | DMA_FLAG_REQ_ERR_CH3)
 /* 慢采样目标在同一块 4 KiB DMA 区还要留出 2 KiB 供 ADC1 使用。 */
 static stc_dma_llp_descriptor_t s_rx_reload __attribute__((section(".bss.acq_dma"), aligned(32)));
-static uint8_t s_rx[UART_RING] __attribute__((section(".bss.acq_dma"), aligned(4)));           /**< DMA 连续写入，任务按硬件游标消费。 */
+#if ACQ_BENCH_BOOST
+/* 8 MHz 时服务间隔实测接近 40 ms，8 KiB 环可覆盖 81.92 ms。由链接器分配到普通读写区，台架核对 SRAMH 地址。 */
+static uint8_t s_rx[UART_RING] __attribute__((aligned(4)));
+#else
+static uint8_t s_rx[UART_RING] __attribute__((section(".bss.acq_dma"), aligned(4)));
+#endif
 static uint8_t s_tx[H21E_UART_FRAME_MAX] __attribute__((section(".bss.acq_dma"), aligned(4))); /**< 线发送完成前由 DMA 独占。 */
 static uint32_t s_read;                                                                        /**< 已消费的 RX 环偏移。 */
 static uint32_t s_seen;                                                                        /**< 上一次采集的 DMA 写入位置。 */

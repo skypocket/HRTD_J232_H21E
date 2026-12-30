@@ -36,7 +36,8 @@ typedef enum {
     SAMPLING_RESTART_BACKLOG,
     SAMPLING_RESTART_DMA,
     SAMPLING_RESTART_COUNTER,
-    SAMPLING_RESTART_COPY_OVERLAP
+    SAMPLING_RESTART_COPY_OVERLAP,
+    SAMPLING_RESTART_CLOCK
 } sampling_restart_t;
 
 typedef struct {
@@ -48,7 +49,7 @@ typedef struct {
     uint32_t capture_lost;             /**< 输入捕获过载次数。 */
     uint32_t epoch;                    /**< 启动采样时递增，跨纪元的帧号不可混用。 */
     uint32_t frames;                   /**< 本纪元已提交样本数，环缓冲只保留最近 61440 帧。 */
-    uint32_t restarts;                 /**< DMA、ADC 或主线程处理超时引起的重启次数。 */
+    uint32_t restarts;                 /**< 采样重启总次数，含动态档的计划切换。 */
     uint64_t pps_period_ticks;         /**< 最近两次通过去毛刺检查的 PPS 间隔。 */
     uint32_t pps_rejected;             /**< 被半秒间隔门限滤除的重复上升沿数。 */
     sampling_restart_t restart_reason; /**< 最近一次采样重启原因。 */
@@ -61,6 +62,12 @@ typedef struct {
  * @note 板级时钟就绪后由主线程调用一次，后续由 sampling_service 启动采样。
  */
 void sampling_init(void);
+#if ACQ_BENCH_BOOST
+/** 主循环切换 HCLK，成功后仅可读取已冻结的环，须配对调用 sampling_switch_end。 */
+bool sampling_switch_begin(bool high, uint32_t consumed);
+void sampling_switch_end(void);
+uint32_t sampling_switch_count(void);
+#endif
 
 /** @brief 主循环读取五路趋势点。 @param[out] values 主通道和四路辅通道。 @return 两个环均有近期数据。 */
 bool sampling_preview(uint16_t values[5]);

@@ -4,9 +4,14 @@ param(
     [string]$Mcu = 'COM4', [string]$Client = 'COM14',
     [ValidateSet(1,2,3)][int]$Node = 1, [switch]$Trigger,
     [string]$Output = (Join-Path $PSScriptRoot '../../build/bench-wave'),
-    [ValidateSet(125000,250000,500000,1000000)][int]$ExpectedRate = 1000000
+    [ValidateSet(125000,250000,500000,1000000)][int]$ExpectedRate = 1000000,
+    [switch]$Boost
 )
 $ErrorActionPreference = 'Stop'
+if ($Boost) {
+    if (!$PSBoundParameters.ContainsKey('ExpectedRate')) { $ExpectedRate = 125000 }
+    if ($ExpectedRate -ne 125000) { throw '动态台架要求 125000 Hz' }
+}
 if ($Mcu -eq $Client) { throw 'MCU 和 Client 必须使用不同串口' }
 $lib = [Reflection.Assembly]::LoadFrom((Resolve-Path "$PSScriptRoot/../../build/FaultViewer/J232Viewer.exe").Path)
 $wire = $lib.GetType('J232.Wire', $true)
@@ -26,6 +31,12 @@ function Read-BenchLine([string]$Command) {
     Write-Host $line
     return $line
 }
+function Assert-ClockStep([string]$Line, [int]$MHz, [int]$Step) {
+    if ($Line -notmatch "hclk_mhz=$MHz .*dma_src=0 adc_hz=125000 switches=$($initialSwitches + $Step)$" -or
+        $Line -notmatch "frames=[1-9]\d* epoch=$($initialEpoch + $Step) restarts=$($initialRestarts + $Step) reason=clock ") {
+        throw "未观察到预期的第 $Step 次切换或出现额外重启"
+    }
+}
 try {
     $debug.ReadTimeout = 12000
     $debug.WriteTimeout = 800
@@ -36,6 +47,14 @@ try {
     if ($timing -notmatch 'frames=([1-9]\d*) epoch=(\d+) restarts=(\d+)') { throw '采样未运行' }
     $epoch = $Matches[2]
     $restart = $Matches[3]
+    $start = $timing
+    $idle = $null
+    if ($Boost) {
+        $initialEpoch = [long]$epoch
+        $initialRestarts = [long]$restart
+        if ($timing -notmatch 'hclk_mhz=8 .*dma_src=0 adc_hz=125000 switches=(\d+)$') { throw '未处于 8 MHz 动态待机档' }
+        $initialSwitches = [long]$Matches[1]
+    }
     if ($Trigger) {
         $reply = Read-BenchLine 'record trigger'
         if ($reply -notmatch '^OK test_fault=(\d+)$') { throw '软触发未受理' }
@@ -47,6 +66,16 @@ try {
     $id = [uint32]$Matches[1]
     $tick = [uint64]$Matches[2]
     if ($Trigger -and $id -ne $expected) { throw '触发记录已被替换' }
+    if ($Boost) {
+        # 延后读回时由无线 OFFER 触发升频，结束时按完整切换次数核对。
+        $start = $null
+        if ($Trigger) {
+            $start = Read-BenchLine 'timing'
+            Assert-ClockStep $start 32 1
+        }
+        $epoch = $initialEpoch + 1
+        $restart = $initialRestarts + 1
+    }
     $port.ReadTimeout = 70
     $port.WriteTimeout = 800
     $port.Open()
@@ -72,11 +101,19 @@ try {
     $rows = Import-Csv -LiteralPath (Join-Path $path 'traffic.csv')
     $reads = @($rows | Where-Object { $_.方向 -eq 'TX' -and $_.指令及字段 -like 'READ *' }).Count
     $closed = @($rows | Where-Object { $_.方向 -eq 'RX' -and $_.指令及字段 -like 'CLOSE *应答*' }).Count -gt 0
+    if ($Boost) {
+        Start-Sleep -Milliseconds 1800
+        $idle = Read-BenchLine 'timing'
+    }
     $report = [ordered]@{Node=$Node; Id=$id; Tick=$tick; TestTrigger=$Trigger.IsPresent; Rate=$wave.Rate
         Bytes=$wave.Samples.Length; Blocks=152; ReadRequests=$reads; CloseReply=$closed; DurationMs=$watch.ElapsedMilliseconds
-        Continuous=$continuous; Before=$timing; After=$end; File=$dest}
+        Continuous=$continuous; Before=$timing; UploadStart=$start; After=$end; Idle=$idle; File=$dest}
     $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $path 'result.json') -Encoding utf8
     "id=$id hz=$($wave.Rate) bytes=$($wave.Samples.Length) read=$reads close=$closed ms=$($watch.ElapsedMilliseconds)"
+    if ($Boost) {
+        Assert-ClockStep $end 32 1
+        Assert-ClockStep $idle 8 2
+    }
     if (!$continuous) { throw '传输期间采样纪元改变' }
     if (!$closed) { throw '录波已保存，未观察到关闭应答' }
 } finally {

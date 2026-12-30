@@ -13,6 +13,17 @@
 #if ACQ_SYSCLK_MHZ != 64 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 8
 #error "ACQ_SYSCLK_MHZ must be 64, 32, 16, or 8"
 #endif
+#ifndef ACQ_BENCH_BOOST
+#define ACQ_BENCH_BOOST 0
+#endif
+#if ACQ_BENCH_BOOST
+#if ACQ_SYSCLK_MHZ != 8 || ACQ_ADC_RATE_HZ != 125000 || !ACQ_BENCH_CACHE || ACQ_LOW_POWER || ACQ_OTA
+#error "Boost is for the 8 MHz cached Debug bench at 125 kS/s only"
+#endif
+bool board_clock_idle(void);
+void board_clock_switch(bool high);
+#endif
+unsigned board_hclk_mhz(void);
 #if ACQ_LOW_POWER
 #define CONFIG_DEBUG_SHELL 0
 #else
