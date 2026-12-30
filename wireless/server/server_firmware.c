@@ -21,6 +21,7 @@
 #include "los_tick.h"
 #include "pinctrl.h"
 #include "pm_dev.h"
+#include "pm_pmu.h"
 #include "pm_veto.h"
 #include "soc_osal.h"
 #include "tcxo.h"
@@ -282,6 +283,12 @@ bool h21e_fw_role_start(void)
         uapi_pin_set_mode(READY_PIN, PIN_MODE_0) != ERRCODE_SUCC ||
         uapi_gpio_set_val(READY_PIN, GPIO_LEVEL_LOW) != ERRCODE_SUCC ||
         uapi_gpio_set_dir(READY_PIN, GPIO_DIRECTION_OUTPUT) != ERRCODE_SUCC) {
+        return false;
+    }
+
+    /* GPIO21（模组 3 脚、底板 J2-4）由 PMU 选择为低有效 NRST。
+     * SDK 同时设置复用、上拉和输入使能。等待期间保持 READY 为低。 */
+    if (uapi_pmu_control(PMU_CONTROL_PIN_RESET_ENABLE, (uint8_t)S_MGPIO21) != ERRCODE_SUCC) {
         return false;
     }
 

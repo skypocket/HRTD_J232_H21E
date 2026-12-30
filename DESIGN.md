@@ -6,13 +6,13 @@
 
 本文件记录 2026-12-30 开发版。原方案书第 3、4、6、7、8、9、10、11、13、14 章中有关旧板和待开发功能的描述保留为历史记录。本文给出 HC32F460 的当前实现及边界。STM32F407 继续作为兼容工程，不套用新板的引脚和 Flash 地址。
 
-本版 HC32F460 应用为 v0.7.1，工作台和引导器沿用 v0.7.0，星闪 Server、Client 沿用 v0.6.0。星闪两端继续透明转发升级命令。未新增加密、密钥交换或签名协议。上传许可只协调哪个节点何时传输。CRC 检查传输和存储错误，不能证明发送者身份或固件来源。开发版限隔离台架使用。
+本版 HC32F460 应用为 v0.7.1，工作台和引导器沿用 v0.7.0，星闪 Server 为 v0.6.1，Client 沿用 v0.6.0。星闪两端继续透明转发升级命令。未新增加密、密钥交换或签名协议。上传许可只协调哪个节点何时传输。CRC 检查传输和存储错误，不能证明发送者身份或固件来源。开发版限隔离台架使用。
 
 ## 采样和录波
 
 ### 外部晶振与板级时钟
 
-[接线表 Excel](接线资料/J232_HC32F460_H21E_接线表_v0.7.1.xlsx) · [接线表 PDF](接线资料/J232_HC32F460_H21E_接线表_v0.7.1.pdf)
+[接线表 Excel](接线资料/J232_HC32F460_H21E_接线表_v0.7.1_R1.xlsx) · [接线表 PDF](接线资料/J232_HC32F460_H21E_接线表_v0.7.1_R1.pdf)
 
 HC32F460KETA 验证板 X3 使用 8 MHz 无源晶体，跨接 PH0（5 脚，XTAL_OUT）和 PH1（6 脚，XTAL_IN）。名称采用数据手册 Rev1.61 第 29、106 页，验证板旧图将二者标作 XI 和 XO。H8-5、H8-6 留空。原图 C35、C36 各 20 pF，实际值按所装晶体负载和板级寄生电容核定。X4 为独立的 32.768 kHz 晶振。
 
@@ -49,6 +49,17 @@ ADC2 每 1,250 个计数扫描一次。四路依次转换，每通道采样时�
 | DMA2 CH3 | USART1 发送。完成中断和超时路径只关闭 CH3，保留 ADC2 的 CH0 |
 
 **接线变化**　PA6 已改为模拟输入，状态灯改接 PC13。验证板还需核对 PA6 上的 LED2 / R27、PA7 上的 LED1 / R26，采样前隔离对应负载。调试串口仍为 PC7、PC8，WAKE、READY、复位仍为 PC2、PC3、PB10。这里保留台架接线，未启用新版分配表中的外部计数器、串行存储和电源切换。详见 [HC32F460 接线](mcu/HC32F460/README.md)。
+
+### H21E 硬件复位
+
+HD-H21E-40x 产品手册表 9 将模组焊盘 3 标为 GPIO21 / nRESET。测试底板对应 J2-4。SDK 的 [GPIO21 默认配置](wireless/server/sdk/drivers/chips/bs2x/porting/pinctrl/pinctrl_config_info_porting.c) 是普通 GPIO 下拉输入。复位功能需要在运行时选通。
+
+- [采集端 Server](wireless/server/server_firmware.c) 从 v0.6.1 起，在 [BS21E 应用目标](wireless/server/sdk/build/config/target_config/bs21e/target_config.py) 启用 `PIN_RESET_ENABLE`，保证业务和 PMU 驱动使用相同的枚举及分发表。角色启动先将 READY 拉低，再调用 `uapi_pmu_control(PMU_CONTROL_PIN_RESET_ENABLE, S_MGPIO21)`。若接口报错，终止角色初始化，不发送 BOOT。
+- [汇集端 Client](wireless/client/client_firmware.c) v0.6.0 已在启动阶段调用同一接口，无需更新。两端的 [SDK PMU 实现](wireless/server/sdk/drivers/chips/bs2x/porting/pm/pm_pmu/pm_pmu_porting.c) 配置模式 0、上拉和输入使能，再将 GPIO21 选为硬件复位源。内部等待 5 ms 是配置步骤，不能据此推断外部复位脉宽要求。
+- 三相采集板分别将 HC32F460 的 PB10（H9-13）接本相 Server 的 J2-4，双方共地。低有效。PB10 当前为推挽输出，直连时不要操作底板 NRST 按键。单测按键先断开 PB10。Client 的同名引脚只接本机复位电路。WAKE、READY 仍为 GPIO25、GPIO26。
+- [MCU 模组初始化](mcu/common/bsp/drivers/hd21e.c) 拉低复位线约 1 ms，再释放并等待约 2 ms。模组刚上电时 PMU 可能尚未完成配置，此时不能依赖该脉冲。待机恢复和可用状态以 BOOT、身份握手及建链通知为准。
+
+**验证**　构建目标为 `standard-bs21e-1100e`。已检查 Server 和 Client 的编译宏、PMU 复位函数及链接后的调用参数。实板需在 Server 启动完成后用 PB10 触发复位，观察 J2-4 波形、UART 的 BOOT（0x93）、身份下发（0x16）与回执（0x9A），确认原相别、组号和编号恢复并重新建链。分别在工作态和休眠态复测，记录 1 ms 低脉冲的有效性。
 
 ### 样本和故障边界
 
