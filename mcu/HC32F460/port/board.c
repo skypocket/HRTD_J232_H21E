@@ -52,6 +52,13 @@ static void debug_rx_irq(void)
     s_debug_rx_tail                      = tail + 1U;
 }
 
+#if ACQ_BENCH_IDLE
+bool board_debug_uart_idle(void)
+{
+    return !s_debug_used && s_debug_rx_head == s_debug_rx_tail;
+}
+#endif
+
 /** @brief 在 USART3 发送寄存器空闲时提交一字节；忙时立即返回。 */
 void board_debug_uart_service(void)
 {

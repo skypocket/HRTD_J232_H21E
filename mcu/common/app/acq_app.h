@@ -23,5 +23,10 @@ void acq_app_init(void);
  * @note 由生成的主循环紧密调用，每轮执行有界工作量。
  */
 void acq_app_step(void);
+#if ACQ_BENCH_IDLE
+#include <stdbool.h>
+/** 主循环在冻结主窗或服务长连接期间持续运行。 */
+bool acq_app_can_sleep(void);
+#endif
 
 #endif

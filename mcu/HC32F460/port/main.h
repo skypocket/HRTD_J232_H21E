@@ -13,6 +13,13 @@
 #if ACQ_SYSCLK_MHZ != 64 && ACQ_SYSCLK_MHZ != 32 && ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 8
 #error "ACQ_SYSCLK_MHZ must be 64, 32, 16, or 8"
 #endif
+#ifndef ACQ_BENCH_IDLE
+#define ACQ_BENCH_IDLE 0
+#endif
+#if ACQ_BENCH_IDLE && ((ACQ_SYSCLK_MHZ != 16 && ACQ_SYSCLK_MHZ != 32) || ACQ_ADC_RATE_HZ != 1000000 || \
+                       !ACQ_BENCH_CACHE || ACQ_LOW_POWER || ACQ_OTA || ACQ_BENCH_BOOST)
+#error "Idle is for the fixed 16/32 MHz cached 1 MS/s Debug bench only"
+#endif
 #ifndef ACQ_BENCH_BOOST
 #define ACQ_BENCH_BOOST 0
 #endif
@@ -55,6 +62,9 @@ board_uart_stats_t board_uart_stats(void);
 #if CONFIG_DEBUG_SHELL
 /** @brief 推进 USART3 调试应答，每次最多提交一个字节到硬件。 */
 void board_debug_uart_service(void);
+#if ACQ_BENCH_IDLE
+bool board_debug_uart_idle(void);
+#endif
 #endif
 /** @brief 关闭中断并停机，保留故障现场供调试器定位初始化错误。 */
 void Error_Handler(void);

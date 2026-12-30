@@ -4,6 +4,7 @@
 #include "aux_trigger.h"
 #include "device/os.h"
 #include "hc32_ll.h"
+#include "dma_channels.h"
 
 enum {
     RING_FRAMES = 61440U,
@@ -136,7 +137,7 @@ static bool arm_aux(void)
         .SARx = cfg.u32SrcAddr, .DARx = cfg.u32DestAddr, .DTCTLx = (AUX_RING << DMA_DTCTL_CNT_POS) | AUX_CHANNELS, .RPTx = AUX_CHANNELS, .LLPx = llp.u32Addr, .CHCTLx = DMA_DATAWIDTH_16BIT | DMA_SRC_ADDR_INC | DMA_DEST_ADDR_INC | DMA_RPT_SRC | DMA_LLP_ENABLE};
     __DMB();
     return DMA_Init(CM_DMA2, DMA_CH0, &cfg) == LL_OK && DMA_RepeatInit(CM_DMA2, DMA_CH0, &rpt) == LL_OK &&
-           DMA_LlpInit(CM_DMA2, DMA_CH0, &llp) == LL_OK && DMA_ChCmd(CM_DMA2, DMA_CH0, ENABLE) == LL_OK;
+           DMA_LlpInit(CM_DMA2, DMA_CH0, &llp) == LL_OK && dma2_channel(DMA_CH0, ENABLE) == LL_OK;
 }
 
 /** @brief 可选软件触发。使用原速样本时标，PB0 在临界区前到达时保留硬件事件。
@@ -336,7 +337,7 @@ static void stop_acquisition(uint64_t now, sampling_restart_t reason)
     TMR6_Stop(CM_TMR6_3);
     ADC_TriggerCmd(CM_ADC2, ADC_SEQ_A, DISABLE);
     (void)ADC_Stop(CM_ADC2);
-    (void)DMA_ChCmd(CM_DMA2, DMA_CH0, DISABLE);
+    (void)dma2_channel(DMA_CH0, DISABLE);
     DMA_ClearErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0);
     ADC_TriggerCmd(CM_ADC1, ADC_SEQ_A, DISABLE);
     (void)ADC_Stop(CM_ADC1);

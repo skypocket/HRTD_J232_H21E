@@ -2,6 +2,7 @@
 #include "main.h"
 #include "usart.h"
 #include "hc32_ll.h"
+#include "dma_channels.h"
 #include "uart6_dma.h"
 #include "h21e_wire.h"
 #include "sampling.h"
@@ -233,7 +234,7 @@ bool uart6_dma_send(const uint8_t *bytes, size_t length)
         const stc_dma_init_t cfg = {
             .u32SrcAddr = (uint32_t)s_tx, .u32DestAddr = (uint32_t)&CM_USART1->TDR, .u32DataWidth = DMA_DATAWIDTH_8BIT, .u32BlockSize = 1U, .u32TransCount = (uint32_t)(length - 1U), .u32SrcAddrInc = DMA_SRC_ADDR_INC, .u32IntEn = DMA_INT_ENABLE};
         if (DMA_Init(CM_DMA2, DMA_CH3, &cfg) != LL_OK ||
-            DMA_ChCmd(CM_DMA2, DMA_CH3, ENABLE) != LL_OK) {
+            dma2_channel(DMA_CH3, ENABLE) != LL_OK) {
             return false;
         }
     }

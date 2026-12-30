@@ -593,6 +593,13 @@ static uint64_t s_transfer_until;
 static uint64_t s_stream_window;
 static uint32_t s_link_epoch;
 
+#if ACQ_BENCH_IDLE
+bool acq_app_can_sleep(void)
+{
+    return s_bench_record.state != BENCH_RECORD_PENDING && sampling_now_us() >= s_transfer_until;
+}
+#endif
+
 #if ACQ_BENCH_BOOST
 static uint64_t s_boost_until;
 

@@ -4,9 +4,17 @@ param(
     [ValidateSet(12800,25600,125000,250000,500000,1000000)][int]$AdcHz = 1000000,
     [string]$KeilRoot = 'C:\Keil_v5',
     [switch]$Cache,
-    [switch]$Boost
+    [switch]$Boost,
+    [switch]$Idle
 )
 $ErrorActionPreference = 'Stop'
+if ($Idle) {
+    if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(32) }
+    if ($Boost -or $AdcHz -ne 1000000 -or ($MHz | Where-Object { $_ -notin 16,32 })) {
+        throw 'Idle requires 16/32 MHz, 1 MS/s and no clock switching'
+    }
+    $Cache = $true
+}
 if ($Boost) {
     if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(8) }
     if (!$PSBoundParameters.ContainsKey('AdcHz')) { $AdcHz = 125000 }
@@ -24,6 +32,7 @@ foreach ($rate in $MHz) {
     if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
     if ($Cache) { $name += "_Cache" }
     if ($Boost) { $name += "_Boost" }
+    if ($Idle) { $name += "_Idle" }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -36,6 +45,7 @@ foreach ($rate in $MHz) {
     $cc.Define = $cc.Define -replace 'ACQ_ADC_RATE_HZ=1000000', "ACQ_ADC_RATE_HZ=$AdcHz"
     if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
     if ($Boost) { $cc.Define += ",ACQ_BENCH_BOOST=1" }
+    if ($Idle) { $cc.Define += ",ACQ_BENCH_IDLE=1" }
     [void]$targets.AppendChild($target)
 }
 if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }

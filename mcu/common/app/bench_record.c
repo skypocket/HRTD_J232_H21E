@@ -116,7 +116,16 @@ void bench_record_service(bench_record_t *record)
         }
     }
 
-    if (record->state == BENCH_RECORD_PENDING) {
+#if defined(HC32F460) && ACQ_ADC_RATE_HZ == 1000000
+    /* 1 MS/s 每 256 us 就发布一块。一次追赶至多八块，逐块核验实时 DMA 游标。
+     * 尚未发布的后窗留给下一轮，避免忙等而阻塞无线和 ADC2。 */
+    const unsigned blocks = 8U;
+#else
+    const unsigned blocks = 1U;
+#endif
+    for (unsigned i = 0; i < blocks && record->state == BENCH_RECORD_PENDING; ++i) {
+        const uint32_t saved = record->saved;
         copy_record(record, &state);
+        if (saved == record->saved) break;
     }
 }

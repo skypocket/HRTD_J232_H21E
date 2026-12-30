@@ -157,10 +157,25 @@ static void test_record(void)
     s_sampling.first_tick  = 100U;
     s_sampling.fault_count = 1U;
     s_sampling.fault_tick  = s_sampling.first_tick + TEST_TRIGGER * TEST_PERIOD - 1U;
+#if defined(HC32F460) && ACQ_ADC_RATE_HZ == 1000000
+    s_sampling.frames      = TEST_TRIGGER;
+#else
     s_sampling.frames      = TEST_TRIGGER + BENCH_RECORD_POST_FRAMES;
+#endif
 
     bench_record_service(&record);
+#if defined(HC32F460) && ACQ_ADC_RATE_HZ == 1000000
+    assert(record.state == BENCH_RECORD_PENDING && record.saved == 2048U);
+    /* 已发布数据只够再取两整块和一部分。不得越过游标或在后窗未齐时忙等。 */
+    s_sampling.frames = record.first_frame + 2700U;
+    bench_record_service(&record);
+    assert(record.state == BENCH_RECORD_PENDING && record.saved == 2700U);
+    bench_record_service(&record);
+    assert(record.saved == 2700U);
+    s_sampling.frames = TEST_TRIGGER + BENCH_RECORD_POST_FRAMES;
+#else
     assert(record.state == BENCH_RECORD_PENDING && record.saved == 256U);
+#endif
     assert(record.event_tick == s_sampling.fault_tick && record.trigger_frame == TEST_TRIGGER);
     for (size_t i = 0U; i < BENCH_RECORD_FRAMES / 256U; ++i) {
         bench_record_service(&record);
