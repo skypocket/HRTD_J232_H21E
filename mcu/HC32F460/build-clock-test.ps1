@@ -5,9 +5,15 @@ param(
     [string]$KeilRoot = 'C:\Keil_v5',
     [switch]$Cache,
     [switch]$Boost,
-    [switch]$Idle
+    [switch]$Idle,
+    [switch]$PowerMatrix
 )
 $ErrorActionPreference = 'Stop'
+if ($PowerMatrix) {
+    if ($Idle -or $Boost -or $Cache -or $MHz.Count -ne 1 -or $MHz[0] -ne 64) {
+        throw 'PowerMatrix requires -MHz 64 and no other clock options'
+    }
+}
 if ($Idle) {
     if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(32) }
     if ($Boost -or $AdcHz -ne 1000000 -or ($MHz | Where-Object { $_ -notin 16,32 })) {
@@ -33,6 +39,7 @@ foreach ($rate in $MHz) {
     if ($Cache) { $name += "_Cache" }
     if ($Boost) { $name += "_Boost" }
     if ($Idle) { $name += "_Idle" }
+    if ($PowerMatrix) { $name += "_Matrix" }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -46,6 +53,7 @@ foreach ($rate in $MHz) {
     if ($Cache) { $cc.Define += ",ACQ_BENCH_CACHE=1" }
     if ($Boost) { $cc.Define += ",ACQ_BENCH_BOOST=1" }
     if ($Idle) { $cc.Define += ",ACQ_BENCH_IDLE=1" }
+    if ($PowerMatrix) { $cc.Define += ",ACQ_POWER_MATRIX=1" }
     [void]$targets.AppendChild($target)
 }
 if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }

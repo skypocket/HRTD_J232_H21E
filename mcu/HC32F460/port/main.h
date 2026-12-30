@@ -62,7 +62,10 @@ board_uart_stats_t board_uart_stats(void);
 #if CONFIG_DEBUG_SHELL
 /** @brief 推进 USART3 调试应答，每次最多提交一个字节到硬件。 */
 void board_debug_uart_service(void);
-#if ACQ_BENCH_IDLE
+#if defined(ACQ_POWER_MATRIX)
+bool board_power_idle(void);
+#endif
+#if ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
 bool board_debug_uart_idle(void);
 #endif
 #endif

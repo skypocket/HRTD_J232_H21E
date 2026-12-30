@@ -52,7 +52,7 @@ static void debug_rx_irq(void)
     s_debug_rx_tail                      = tail + 1U;
 }
 
-#if ACQ_BENCH_IDLE
+#if ACQ_BENCH_IDLE || defined(ACQ_POWER_MATRIX)
 bool board_debug_uart_idle(void)
 {
     return !s_debug_used && s_debug_rx_head == s_debug_rx_tail;
@@ -126,6 +126,9 @@ void board_clock_switch(bool high)
 }
 #endif
 
+#if defined(ACQ_POWER_MATRIX)
+#include "power_matrix.h"
+#else
 /** @brief 由外部 8 MHz 晶体驱动 MPLL，保持采样定时器、ADC 和串口的原有分频。 */
 static void clock_init(void)
 {
@@ -219,6 +222,8 @@ static void clock_init(void)
     }
 }
 
+#endif
+
 /**
  * @brief 先写入安全输出电平，再切换引脚方向。
  * @param[in] port 端口号，初始化时调用。
@@ -237,7 +242,12 @@ static void output(uint8_t port, uint16_t pin, bool high)
 /** @brief 配置 WAKE、READY 和复位脚。调试版另启用 LED 和 USART3。 */
 void board_init(void)
 {
+#if defined(ACQ_POWER_MATRIX)
+    power_clock_init();
+    FCG_Fcg0PeriphClockCmd(FCG0_PERIPH_DMA1 | FCG0_PERIPH_AOS, DISABLE);
+#else
     clock_init();
+#endif
     FCG_Fcg0PeriphClockCmd(FCG0_PERIPH_DMA2 | FCG0_PERIPH_FCM | FCG0_PERIPH_AES |
                                FCG0_PERIPH_HASH | FCG0_PERIPH_TRNG | FCG0_PERIPH_CRC,
                            DISABLE);
@@ -251,6 +261,9 @@ void board_init(void)
     (void)GPIO_Init(H21E_READY_GPIO_Port, H21E_READY_Pin, &input);
 #if CONFIG_DEBUG_SHELL
     output(STATUS_LED_GPIO_Port, STATUS_LED_Pin, false);
+#if defined(ACQ_POWER_MATRIX)
+    if (s_power_mode != PM_APP && s_power_mode != PM_APP_SLEEP && s_power_mode != PM_UART) power_run();
+#endif
     FCG_Fcg1PeriphClockCmd(FCG1_PERIPH_USART3, ENABLE);
     GPIO_SetFunc(GPIO_PORT_C, GPIO_PIN_07, GPIO_FUNC_32);
     GPIO_SetFunc(GPIO_PORT_C, GPIO_PIN_08, GPIO_FUNC_33);
@@ -272,6 +285,9 @@ void board_init(void)
     NVIC_EnableIRQ(INT003_IRQn);
     NVIC_EnableIRQ(INT004_IRQn);
     USART_FuncCmd(CM_USART3, USART_TX | USART_RX | USART_INT_RX, ENABLE);
+#if defined(ACQ_POWER_MATRIX)
+    power_run();
+#endif
 #endif
 }
 
@@ -279,6 +295,9 @@ void board_init(void)
 void SysTick_Handler(void)
 {
     ++s_ms;
+#if defined(ACQ_POWER_MATRIX)
+    power_tick();
+#endif
     acq_uart_tx_watchdog(s_ms);
 }
 

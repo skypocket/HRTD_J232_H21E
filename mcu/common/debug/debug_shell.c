@@ -110,7 +110,11 @@ static void command_timing(debug_shell_t *shell, const char *args)
                    (unsigned long)state.pps_rejected, (unsigned long long)state.frames,
                    (unsigned long)state.epoch, (unsigned long)state.restarts,
                    s_reasons[state.restart_reason], (unsigned long)state.restart_gap_us,
+#if defined(ACQ_POWER_MATRIX)
+                   board_clock_xtal_ready() ? "XTAL8_PLL" : "HRC_PLL", board_hclk_mhz(),
+#else
                    board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", board_hclk_mhz(),
+#endif
                    (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted,
                    (unsigned long)state.unread, (unsigned long)state.suppressed, (unsigned long)state.dead_ms,
                    (unsigned long)state.dma_error, (unsigned long)ACQ_ADC_RATE_HZ);

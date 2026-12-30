@@ -1,4 +1,4 @@
-# 实板台架。默认只读现有录波，显式 -Trigger 才替换 MCU 最新 RAM 记录。
+# 实板台架。默认下载并确认已有录波。-Trigger 请求新录波，未读或死区内会被拒绝。
 [CmdletBinding()]
 param(
     [string]$Mcu = 'COM4', [string]$Client = 'COM14',
