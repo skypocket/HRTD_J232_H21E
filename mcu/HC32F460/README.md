@@ -41,6 +41,8 @@ v0.7.1 起三种采集应用均要求 X3 已焊接 8 MHz 无源晶体。PH0、PH
 | --- | --- |
 | `help` | 显示命令帮助 |
 | `status` | 读取 PPS、故障捕获、采样计数、H21E 链路和发送窗口状态 |
+| `record` | 查看记录号、状态、主窗点数、辅助窗、跳过次数与触发 tick |
+| `record trigger` | 在调试串口用当前时刻软触发一次，替换 RAM 中最近的录波。真实 PB0 边沿、ADC 输入接线均不改变 |
 | `timing` | 核对 `clock=XTAL8_PLL` 和 HCLK，读取相邻 PPS 原始 tick、拒绝边沿数和最近的 ADC 重启原因，以及 USART1 的轮询间隔、接收缺口和发送中止次数 |
 | `version` | 查询固件及协议版本 |
 | `h21e` | 提交一条 H21E 台架业务测试帧，返回本地提交状态 |
@@ -61,13 +63,13 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 | `ACQ_ADC_RATE_HZ=25600`（默认） | 25.6 kS/s | 625 | 2.4 s | 100／200 ms |
 | `ACQ_ADC_RATE_HZ=12800` | 12.8 kS/s | 1250 | 4.8 s | 200／400 ms |
 
-测试 1 MS/s 时，在当前目标的 Define 中保留原有芯片和驱动宏，设置 `ACQ_ADC_RATE_HZ=1000000,ACQ_SYSCLK_MHZ=64`。若已有同名宏，直接修改其值。依次将 `ACQ_SYSCLK_MHZ` 改为 64、32、16、8 并分别全量编译。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 每 61.44 ms 回绕时及无线收发期间有无丢点。
+在工程根目录运行 `./mcu/HC32F460/build-clock-test.ps1` 分别生成 64、32、16、8 MHz 的 1 MS/s 直烧台架镜像，输出到 `MDK-ARM/output/Bench_*`。脚本只编译，不下载。加 `-MHz 8 -AdcHz 25600` 可生成低速对照档。请勿在已部署引导器的板上直接写入这些从零地址开始的测试镜像。见[降频与录波上传测试](../../DESIGN.md#降频与录波上传测试)。8 MHz 档的 SYSCLK 为 16 MHz，HCLK 经二分频得到 8 MHz。各档均需上板验证，尤其要检查 DMA 每 61.44 ms 回绕时及无线收发期间有无丢点。
 
 三路 Timer6 均以标称 16 MHz 计数。Timer6_1 溢出后经 AOS 触发 ADC1。1 MS/s 档下，MPLL/Q 为 ADC 提供 51.2 MHz 转换时钟，采样时间为 16 个 ADC 周期。DMA1 CH0 通过自循环链表直接写入 61,440 点录波环，每 256 点提交一次。32 位帧计数在该档约每 71.6 分钟触发一次采样重启。
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。各档使用外部 8 MHz 晶体驱动 MPLL。救援引导器保留独立的片内 HRC。
 
-Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH3 发送。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。v0.7.2 使用自循环链表，1 MS/s 档的串口接收环为 2,048 字节，其他档为 1,024 字节。见[台架联调记录](../../DESIGN.md#串口与无线联调)。
+Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 默认用 DMA1 CH1 接收，1 MS/s 且 HCLK 不高于 32 MHz 时用 DMA2 CH1 接收。发送使用 DMA2 CH3。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。v0.7.2 使用自循环链表，1 MS/s 档的串口接收环为 2,048 字节，其他档为 1,024 字节。见[台架联调记录](../../DESIGN.md#串口与无线联调)。
 
 PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔 0.5 s，正常的整秒锁定窗口为标称值 ±8 ms。更换晶振后保留原门限，兼容 Client 软件 PPS 的抖动。PPS 周期接近 1 s 时，可用 `timing` 的 `period_ticks` 除以上表的每点计数，估算每秒触发次数。应同时检查帧计数和重启次数，确认 ADC 与 DMA 持续工作。`reason=poll_gap` 表示主循环错过一圈 DMA 游标的核对期限，`gap_us` 为重启时的服务间隔。
 

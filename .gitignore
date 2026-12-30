@@ -38,6 +38,7 @@
 /mcu/HC32F460/HC32F460_Template_Rev2.0.3/
 /mcu/HC32F460/MDK-ARM/output/
 /mcu/HC32F460/MDK-ARM/GeneratedOTA.uvprojx
+/mcu/HC32F460/MDK-ARM/GeneratedClockTest.uvprojx
 /mcu/HC32F460/MDK-ARM/RTE/
 /mcu/HC32F460/hc32f460keta_template/example/EWARM/
 /mcu/HC32F460/hc32f460keta_template/example/GCC/*

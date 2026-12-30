@@ -60,8 +60,10 @@ static inline aux_result_t slow_copy(const slow_wave_t *s, uint64_t elapsed, uin
     const uint64_t begin = (elapsed - 1U) / SLOW_TICKS - AUX_PRE;
     if (begin < s->first) return AUX_GAP;
     if (begin + AUX_FRAMES > s->next) return AUX_WAIT;
+    uint32_t pos = (uint32_t)(begin % SLOW_RING);
     for (uint32_t i = 0U; i < AUX_FRAMES; ++i) {
-        const uint16_t *row = s->samples[(begin + i) % SLOW_RING];
+        const uint16_t *row = s->samples[pos];
+        if (++pos == SLOW_RING) pos = 0U;
         dst[i * AUX_CHANNELS + 2U] = row[0];
         dst[i * AUX_CHANNELS + 3U] = row[1];
     }

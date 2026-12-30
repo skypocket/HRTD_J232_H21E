@@ -1,0 +1,35 @@
+# 派生独立的台架目标，保持原工程和默认频率不变。此脚本不执行下载。
+param([ValidateSet(8,16,32,64)][int[]]$MHz = @(64,32,16,8), [ValidateSet(25600,1000000)][int]$AdcHz = 1000000, [string]$KeilRoot = 'C:\Keil_v5')
+$ErrorActionPreference = 'Stop'
+$dir = Join-Path $PSScriptRoot 'MDK-ARM'
+$project = Join-Path $dir 'GeneratedClockTest.uvprojx'
+[xml]$xml = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dir 'ACQ_HC32F460.uvprojx')
+$targets = $xml.Project.Targets
+$base = $targets.Target | Where-Object TargetName -eq 'ACQ_F460_Debug'
+foreach ($target in @($targets.Target)) { [void]$targets.RemoveChild($target) }
+foreach ($rate in $MHz) {
+    $name = "Bench_$rate"
+    if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
+    $target = $base.CloneNode($true)
+    $target.TargetName = $name
+    $common = $target.TargetOption.TargetCommonOption
+    $common.OutputName = $name
+    $common.OutputDirectory = ".\output\$name\"
+    $common.ListingPath = $common.OutputDirectory
+    $cc = $target.TargetOption.TargetArmAds.Cads.VariousControls
+    if ($cc.Define -notmatch 'ACQ_SYSCLK_MHZ=\d+' -or $cc.Define -notmatch 'ACQ_ADC_RATE_HZ=1000000') { throw 'Check Debug defines' }
+    $cc.Define = $cc.Define -replace 'ACQ_SYSCLK_MHZ=\d+', "ACQ_SYSCLK_MHZ=$rate"
+    $cc.Define = $cc.Define -replace 'ACQ_ADC_RATE_HZ=1000000', "ACQ_ADC_RATE_HZ=$AdcHz"
+    [void]$targets.AppendChild($target)
+}
+[IO.File]::WriteAllText($project, $xml.OuterXml, [Text.UTF8Encoding]::new($false))
+foreach ($rate in $MHz) {
+    $name = "Bench_$rate"
+    if ($AdcHz -ne 1000000) { $name += "_$AdcHz" }
+    $out = Join-Path $dir "output\$name"
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    $log = Join-Path $out 'rebuild.log'
+    $p = Start-Process -FilePath (Join-Path $KeilRoot 'UV4\UV4.exe') -WorkingDirectory $dir -ArgumentList @('-r',"`"$project`"",'-t',$name,'-o',"`"$log`"") -WindowStyle Hidden -PassThru -Wait
+    Get-Content $log | Select-String 'error|warning|Program Size'
+    if ($p.ExitCode -or !(Test-Path "$out\$name.hex")) { throw "$name build failed" }
+}

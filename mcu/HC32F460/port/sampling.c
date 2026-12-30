@@ -165,13 +165,18 @@ static void check_aux_trigger(uint64_t first, uint64_t end)
 }
 
 /** @brief 以故障硬件时间定位 ADC2 帧。主循环等后窗齐全，再核对 DMA 游标，拒绝跨圈和跨纪元数据。
- * @param[in] now 当前计数，单位为 16 MHz tick。 */
-static void capture_aux(uint64_t now)
+ */
+static void capture_aux(void)
 {
+    /* 同一临界区先取计数与 DMA 游标，避免 64 位除法和抢占导致两份快照错开。 */
+    const uint32_t key = os_lock();
+    const uint64_t now = ticks_locked();
+    const uint32_t dest = CM_DMA2->MONDAR0;
+    os_unlock(key);
     if (now <= s_aux_start) return;
     const uint64_t elapsed = now - s_aux_start;
     const uint64_t expected = elapsed / AUX_TICKS;
-    const uint32_t cursor = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
+    const uint32_t cursor = (dest - (uint32_t)s_aux) / sizeof(s_aux[0]);
     const uint32_t lag = (uint32_t)(expected + 1U - cursor) & (AUX_RING - 1U);
     if (expected != s_aux_polled && expected > 1U && cursor <= AUX_RING && lag <= 2U) {
         if (s_aux_polled) check_aux_trigger(s_aux_polled - 1U, expected - 1U);
@@ -225,14 +230,21 @@ uint16_t sampling_slow_phase(uint64_t tick)
 bool sampling_preview(uint16_t values[5])
 {
     if (!s_active || !values || !s_state.frames || !sampling_read(s_state.epoch, s_state.frames - 1U, values)) return false;
-    const uint64_t now = sampling_now_us() * TICKS_PER_US;
+    const uint32_t key = os_lock();
+    const uint64_t now = ticks_locked();
+    const uint32_t dest = CM_DMA2->MONDAR0;
+    os_unlock(key);
     if (now < s_aux_start + 2U * AUX_TICKS) return false;
-    const uint32_t cursor = (CM_DMA2->MONDAR0 - (uint32_t)s_aux) / sizeof(s_aux[0]);
-    const uint32_t expected = (uint32_t)((now - s_aux_start) / AUX_TICKS);
-    if (cursor > AUX_RING || ((expected + 1U - cursor) & (AUX_RING - 1U)) > 2U) return false;
+    const uint32_t cursor = (dest - (uint32_t)s_aux) / sizeof(s_aux[0]);
+    if (cursor > AUX_RING) return false;
     const uint32_t row = (cursor - 1U) & (AUX_RING - 1U);
     for (uint32_t i = 0U; i < AUX_CHANNELS; ++i) values[i + 1U] = s_aux[row][i];
-    return sampling_now_us() * TICKS_PER_US - now < AUX_TICKS &&
+    /* 只对取样过程计时，64 位除法及一致性检查在本地副本上进行。 */
+    const uint32_t end_key = os_lock();
+    const uint64_t end = ticks_locked();
+    os_unlock(end_key);
+    const uint32_t expected = (uint32_t)((now - s_aux_start) / AUX_TICKS);
+    return end - now < AUX_TICKS && ((expected + 1U - cursor) & (AUX_RING - 1U)) <= 2U &&
            DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) == RESET;
 }
 
@@ -405,6 +417,24 @@ static bool arm_acquisition(uint64_t start)
 
 static bool s_maintenance;
 
+#if CONFIG_DEBUG_SHELL
+/** @brief 主循环调用，与 PB0 中断互斥，不覆盖未消费的硬件事件。 */
+uint32_t sampling_test_trigger(uint32_t consumed)
+{
+    const uint32_t key = os_lock();
+    const uint64_t tick = ticks_locked();
+    uint32_t id = 0U;
+    if (s_active && !s_maintenance && s_state.fault_count == consumed && consumed != UINT32_MAX &&
+        tick >= s_state.first_tick + SAMPLING_TICK_HZ / 4U &&
+        (!consumed || tick - s_state.fault_tick >= SAMPLING_TICK_HZ / 4U)) {
+        s_state.fault_tick = tick;
+        id = ++s_state.fault_count;
+    }
+    os_unlock(key);
+    return id;
+}
+#endif
+
 /** @brief 主循环切换升级状态，禁止跨擦写间隔拼接录波。 @param[in] active 暂停标志。 */
 void sampling_maintenance(bool active)
 {
@@ -440,6 +470,7 @@ void sampling_service(void)
         return;
     }
     if (DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) {
+        s_state.dma_error = 2U;
         stop_acquisition(now, SAMPLING_RESTART_DMA);
         return;
     }
@@ -448,10 +479,11 @@ void sampling_service(void)
     }
     TMR6_HWStartCmd(CM_TMR6_1, DISABLE);
     TMR6_HWStartCmd(CM_TMR6_3, DISABLE);
-    capture_aux(now);
+    capture_aux();
 #if ACQ_ADC_FAST
     uint32_t pos = (CM_DMA1->MONDAR0 - (uint32_t)s_ring) / sizeof(s_ring[0]);
     if (pos > RING_FRAMES) {
+        s_state.dma_error = 3U;
         stop_acquisition(now, SAMPLING_RESTART_DMA);
         return;
     }
@@ -468,6 +500,7 @@ void sampling_service(void)
     s_write                   = pos;
     sampling_restart_t reason = SAMPLING_RESTART_NONE;
     if (DMA_GetErrStatus(CM_DMA1, DMA_FLAG_TRANS_ERR_CH0 | DMA_FLAG_REQ_ERR_CH0) != RESET) {
+        s_state.dma_error = 1U;
         reason = SAMPLING_RESTART_DMA;
     } else if (now - s_last_poll >= SAMPLING_TICKS_PER_FRAME * DMA_FRAMES) {
         reason = SAMPLING_RESTART_POLL_GAP;
@@ -536,6 +569,21 @@ uint64_t sampling_now_us(void)
     uint64_t tick = ticks_locked();
     os_unlock(key);
     return tick / TICKS_PER_US;
+}
+
+/** @brief 拷贝后复核最早的样本是否被覆盖。单次最多一个发布块。 */
+bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out)
+{
+    if (!out || !count || count > SAMPLING_HALF_FRAMES || epoch != s_state.epoch ||
+        frame >= s_state.frames || count > s_state.frames - frame) return false;
+    uint32_t index = frame % RING_FRAMES;
+    for (uint32_t i = 0U; i < count; ++i) {
+        out[i] = s_ring[index];
+        if (++index == RING_FRAMES) index = 0U;
+    }
+    __DMB();
+    uint16_t oldest;
+    return sampling_read(epoch, frame, &oldest);
 }
 
 /**

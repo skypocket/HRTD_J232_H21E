@@ -42,6 +42,15 @@ int main(void)
         assert(fabs(saved[4*i+2] - (2048.0 + 1000.0 * sin(6.28318530718 * i / 32.0))) < 2.0);
         assert(fabs(saved[4*i+3] - 2048.0) < 3.0);
     }
+    /* 大帧号下从慢环尾部复制，覆盖 32 位溢出与物理回卷。 */
+    const uint64_t begin = (UINT64_C(1) << 32) + 300U;
+    s.first = begin;
+    s.next = begin + AUX_FRAMES;
+    for (uint32_t i = 0; i < AUX_FRAMES; ++i) s.samples[(begin + i) % SLOW_RING][0] = (uint16_t)i;
+    assert(slow_copy(&s, (begin + AUX_PRE) * SLOW_TICKS + 1U, saved) == AUX_READY);
+    for (uint32_t i = 0; i < AUX_FRAMES; ++i) assert(saved[i * AUX_CHANNELS + 2U] == i);
+    s.first = 230U;
+    s.next = 870U;
     slow_push(&s, raw, 9000);
     assert(slow_copy(&s, 448U * SLOW_TICKS, saved) == AUX_GAP);
     return 0;

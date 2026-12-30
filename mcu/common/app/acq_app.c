@@ -590,6 +590,29 @@ static uint64_t s_transfer_until;
 static uint64_t s_stream_window;
 static uint32_t s_link_epoch;
 
+#if CONFIG_DEBUG_SHELL
+/** @brief 测试触发复用故障录波路径，活动传输期间拒绝覆盖。 */
+static void shell_record(bool trigger, char *out, size_t capacity)
+{
+    const bench_record_t *r = &s_bench_record;
+    if (trigger) {
+        uint32_t id = 0U;
+        if (r->state != BENCH_RECORD_PENDING && !s_transfer.maintenance &&
+            (!s_transfer.id || sampling_now_us() >= s_transfer.expiry)) {
+            id = sampling_test_trigger(r->consumed_fault);
+        }
+        if (id) (void)snprintf(out, capacity, "OK test_fault=%lu\r\n", (unsigned long)id);
+        else (void)snprintf(out, capacity, "ERR capture busy or not ready\r\n");
+        return;
+    }
+    (void)snprintf(out, capacity,
+                   "record=%lu state=%lu saved=%lu aux=%u skipped=%lu tick=%llu\r\n",
+                   (unsigned long)r->consumed_fault, (unsigned long)r->state, (unsigned long)r->saved,
+                   sampling_aux_record(r->event_tick) ? 1U : 0U, (unsigned long)r->skipped_events,
+                   (unsigned long long)r->event_tick);
+}
+#endif
+
 /** @brief 替换短时隙，维持 Server 双向连接。 @param[in] now 本机单调微秒。 @return 窗口已提交或仍可用。 */
 static bool hold_window(uint64_t now)
 {
@@ -825,6 +848,9 @@ void acq_app_init(void)
     const debug_shell_bindings_t bindings = {
         .ctx       = NULL,
         .write     = shell_write,
+#ifdef HC32F460
+        .record    = shell_record,
+#endif
         .status    = shell_status,
         .h21e_send = shell_h21e_send};
 

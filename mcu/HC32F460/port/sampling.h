@@ -53,6 +53,7 @@ typedef struct {
     uint32_t pps_rejected;             /**< 被半秒间隔门限滤除的重复上升沿数。 */
     sampling_restart_t restart_reason; /**< 最近一次采样重启原因。 */
     uint32_t restart_gap_us;           /**< 发生重启时距上次服务的标称微秒数。 */
+    uint32_t dma_error; /**< 最近的 DMA 故障来源，1 为 ADC1，2 为 ADC2，3 为主环地址越界。 */
 } sampling_state_t;
 
 /**
@@ -74,6 +75,10 @@ uint16_t sampling_slow_phase(uint64_t tick);
  * @note 主线程循环调用，单次只处理游标快照内已完成的块。
  */
 void sampling_service(void);
+/** @brief 成批冻结已提交的连续样本。返回 false 时调用方丢弃整块。 */
+bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out);
+/** @brief 调试口用同一时基触发真实 ADC 环的录波，未就绪时返回零。 */
+uint32_t sampling_test_trigger(uint32_t consumed);
 
 /** @brief 升级前同时停止两组触发，退出维护时重建采样纪元。 @param[in] active 是否暂停。 */
 void sampling_maintenance(bool active);

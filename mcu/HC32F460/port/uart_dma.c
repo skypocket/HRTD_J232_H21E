@@ -1,4 +1,4 @@
-/** @file uart_dma.c @brief USART1 H21E 通信与 DMA1 字节流适配。 */
+/** @file uart_dma.c @brief USART1 H21E 通信与 DMA 字节流适配。 */
 #include "main.h"
 #include "usart.h"
 #include "hc32_ll.h"
@@ -13,6 +13,14 @@ enum {
     UART_RING_US       = UART_RING * 10U,
     UART_TX_TIMEOUT_MS = 5U
 };
+/* 不高于 32 MHz 时将 1 MS/s 主环专用的 DMA1 与 USART1 收发隔离。 */
+#if ACQ_ADC_FAST && ACQ_SYSCLK_MHZ <= 32
+#define UART_RX_DMA CM_DMA2
+#define UART_RX_EVENT AOS_DMA2_1
+#else
+#define UART_RX_DMA CM_DMA1
+#define UART_RX_EVENT AOS_DMA1_1
+#endif
 #define UART_TX_DMA_ERRORS (DMA_FLAG_TRANS_ERR_CH3 | DMA_FLAG_REQ_ERR_CH3)
 /* 慢采样目标在同一块 4 KiB DMA 区还要留出 2 KiB 供 ADC1 使用。 */
 static stc_dma_llp_descriptor_t s_rx_reload __attribute__((section(".bss.acq_dma"), aligned(32)));
@@ -88,12 +96,12 @@ static bool rx_arm(void)
         .u32SrcAddr = (uint32_t)&CM_USART1->RDR, .u32DestAddr = (uint32_t)s_rx, .u32TransCount = UART_RING, .u32DataWidth = DMA_DATAWIDTH_8BIT, .u32BlockSize = 1U, .u32DestAddrInc = DMA_DEST_ADDR_INC};
     const stc_dma_llp_init_t llp = {.u32State = DMA_LLP_ENABLE, .u32Mode = DMA_LLP_WAIT, .u32Addr = (uint32_t)&s_rx_reload};
     USART_FuncCmd(CM_USART1, USART_RX | USART_INT_RX, DISABLE);
-    if (DMA_ChCmd(CM_DMA1, DMA_CH1, DISABLE) != LL_OK) {
+    if (DMA_ChCmd(UART_RX_DMA, DMA_CH1, DISABLE) != LL_OK) {
         return false;
     }
     (void)CM_USART1->RDR;
     USART_ClearStatus(CM_USART1, USART_FLAG_OVERRUN | USART_FLAG_FRAME_ERR | USART_FLAG_PARITY_ERR);
-    DMA_ClearErrStatus(CM_DMA1, DMA_FLAG_TRANS_ERR_CH1 | DMA_FLAG_REQ_ERR_CH1);
+    DMA_ClearErrStatus(UART_RX_DMA, DMA_FLAG_TRANS_ERR_CH1 | DMA_FLAG_REQ_ERR_CH1);
     s_read    = 0U;
     s_seen    = 0U;
     s_pending = 0U;
@@ -103,9 +111,9 @@ static bool rx_arm(void)
         .LLPx = llp.u32Addr, .CHCTLx = DMA_DATAWIDTH_8BIT | DMA_DEST_ADDR_INC | DMA_LLP_ENABLE};
     __DMB();
     s_checked = sampling_now_us();
-    if (DMA_Init(CM_DMA1, DMA_CH1, &cfg) != LL_OK ||
-        DMA_LlpInit(CM_DMA1, DMA_CH1, &llp) != LL_OK ||
-        DMA_ChCmd(CM_DMA1, DMA_CH1, ENABLE) != LL_OK) {
+    if (DMA_Init(UART_RX_DMA, DMA_CH1, &cfg) != LL_OK ||
+        DMA_LlpInit(UART_RX_DMA, DMA_CH1, &llp) != LL_OK ||
+        DMA_ChCmd(UART_RX_DMA, DMA_CH1, ENABLE) != LL_OK) {
         return false;
     }
     USART_FuncCmd(CM_USART1, USART_RX | USART_INT_RX, ENABLE);
@@ -134,7 +142,7 @@ bool uart6_dma_start(void)
     }
     DMA_Cmd(CM_DMA1, ENABLE);
     DMA_Cmd(CM_DMA2, ENABLE);
-    AOS_SetTriggerEventSrc(AOS_DMA1_1, EVT_SRC_USART1_RI);
+    AOS_SetTriggerEventSrc(UART_RX_EVENT, EVT_SRC_USART1_RI);
     AOS_SetTriggerEventSrc(AOS_DMA2_3, EVT_SRC_USART1_TI);
     const stc_irq_signin_config_t tx_irq = {
         .enIntSrc = INT_SRC_DMA2_TC3, .enIRQn = INT005_IRQn, .pfnCallback = tx_complete_irq};
@@ -166,14 +174,14 @@ uart6_rx_result_t uart6_dma_read(uint8_t *bytes, size_t capacity, size_t *length
         return UART6_RX_IDLE;
     }
     uint64_t now   = sampling_now_us();
-    uint32_t write = (CM_DMA1->MONDAR1 - (uint32_t)s_rx) & (UART_RING - 1U);
+    uint32_t write = (UART_RX_DMA->MONDAR1 - (uint32_t)s_rx) & (UART_RING - 1U);
     uint32_t flags = USART_FLAG_OVERRUN | USART_FLAG_FRAME_ERR | USART_FLAG_PARITY_ERR;
     const uint64_t gap = now - s_checked;
     if (gap > s_stats.max_gap_us) s_stats.max_gap_us = gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap;
     s_pending += (write - s_seen) & (UART_RING - 1U);
     if ((CM_USART1->SR & flags) != 0U || s_pending >= UART_RING ||
         gap >= UART_RING_US ||
-        DMA_GetErrStatus(CM_DMA1, DMA_FLAG_TRANS_ERR_CH1 | DMA_FLAG_REQ_ERR_CH1) != RESET) {
+        DMA_GetErrStatus(UART_RX_DMA, DMA_FLAG_TRANS_ERR_CH1 | DMA_FLAG_REQ_ERR_CH1) != RESET) {
         if (gap >= UART_RING_US) ++s_stats.late;
         else ++s_stats.errors;
         (void)rx_arm();
@@ -186,7 +194,7 @@ uart6_rx_result_t uart6_dma_read(uint8_t *bytes, size_t capacity, size_t *length
         bytes[i] = ((volatile uint8_t *)s_rx)[s_read];
         s_read   = (s_read + 1U) & (UART_RING - 1U);
     }
-    uint32_t advance = ((CM_DMA1->MONDAR1 - (uint32_t)s_rx) - write) & (UART_RING - 1U);
+    uint32_t advance = ((UART_RX_DMA->MONDAR1 - (uint32_t)s_rx) - write) & (UART_RING - 1U);
     if (advance + s_pending >= UART_RING || (n != 0U && sampling_now_us() - now >= UART_RING_US)) {
         ++s_stats.errors;
         (void)rx_arm();

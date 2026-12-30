@@ -13,6 +13,10 @@ try {
     if ($LASTEXITCODE) { throw 'Host test compilation failed' }
     & $out
     if ($LASTEXITCODE) { throw 'Host acquisition tests failed' }
+    $fastOut = Join-Path $PSScriptRoot '../../build/mcu/test_f460_acq.exe'
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I ../common/protocol -I common -I common/app -I common/bsp -DHC32F460 -DACQ_ADC_RATE_HZ=1000000 -I HC32F460/port -I common/protocol -I common/middleware -I common/device tests/test_acq.c tests/fakes/os_host.c common/app/bench_record.c common/app/status_led.c common/protocol/cmt_frame.c common/protocol/slot.c common/protocol/wired_pps.c common/middleware/message_queue.c common/middleware/pool.c -o $fastOut
+    & $fastOut
+    if ($LASTEXITCODE) { throw 'F460 block capture test failed' }
     $frameOut = Join-Path $PSScriptRoot '../../build/mcu/test_business_frame.exe'
     gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I ../common/protocol -I common/protocol tests/test_business_frame.c common/protocol/business_frame.c -o $frameOut
     if ($LASTEXITCODE) { throw 'Host business frame test compilation failed' }

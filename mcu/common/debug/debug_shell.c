@@ -70,6 +70,18 @@ static void command_status(debug_shell_t *shell, const char *args)
 }
 
 #if defined(HC32F460)
+/** @brief 只允许显式的 record trigger 产生测试录波。 */
+static void command_record(debug_shell_t *shell, const char *args)
+{
+    char text[192];
+    if (!shell->bindings.record || (*args && strcmp(args, "trigger") != 0)) {
+        shell_write(shell, "ERR usage: record [trigger]\r\n");
+        return;
+    }
+    shell->bindings.record(*args != 0, text, sizeof(text));
+    shell_write(shell, text);
+}
+
 /**
  * @brief 输出原始 PPS 间隔及最近的 ADC 重启信息，供短报文台架采样。
  * @param[in,out] shell 主循环持有的非空调试会话，输出写入其串口。
@@ -92,13 +104,14 @@ static void command_timing(debug_shell_t *shell, const char *args)
     char text[352];
     sampling_get_state(&state);
     (void)snprintf(text, sizeof(text),
-                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu\r\n",
+                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu dma_src=%lu\r\n",
                    (unsigned long)state.pps_count, (unsigned long long)state.pps_period_ticks,
                    (unsigned long)state.pps_rejected, (unsigned long)state.frames,
                    (unsigned long)state.epoch, (unsigned long)state.restarts,
                    s_reasons[state.restart_reason], (unsigned long)state.restart_gap_us,
                    board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", (unsigned)ACQ_SYSCLK_MHZ,
-                   (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted);
+                   (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted,
+                   (unsigned long)state.dma_error);
     shell_write(shell, text);
 }
 #endif
@@ -161,6 +174,7 @@ static void command_help(debug_shell_t *shell, const char *args)
                        "  help                 show this help\r\n"
                        "  status               sampling and radio status\r\n"
 #if defined(HC32F460)
+                       "  record [trigger]     status or software trigger (replaces RAM record)\r\n"
                        "  timing               PPS interval and ADC restart reason\r\n"
 #endif
                        "  version              build and protocol version\r\n"
@@ -174,6 +188,7 @@ static const debug_shell_command_t s_commands[] = {
     {"help", "show help", command_help},
     {"status", "show system status", command_status},
 #if defined(HC32F460)
+    {"record", "show or trigger bench record", command_record},
     {"timing", "show PPS and ADC timing", command_timing},
 #endif
     {"version", "show version", command_version},

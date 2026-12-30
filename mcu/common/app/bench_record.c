@@ -61,6 +61,18 @@ static void copy_record(bench_record_t *record, const sampling_state_t *state)
         return;
     }
 
+#ifdef HC32F460
+    const uint32_t source = record->first_frame + record->saved;
+    if (source >= state->frames) return;
+    uint32_t count = BENCH_RECORD_FRAMES - record->saved;
+    if (count > COPY_BUDGET) count = COPY_BUDGET;
+    if (count > state->frames - source) count = state->frames - source;
+    if (!sampling_read_block(record->epoch, source, count, &record->samples[record->saved])) {
+        record->state = BENCH_RECORD_GAP;
+        return;
+    }
+    record->saved += count;
+#else
     for (uint32_t i = 0U; i < COPY_BUDGET && record->saved < BENCH_RECORD_FRAMES; ++i) {
         uint32_t source = record->first_frame + record->saved;
 
@@ -75,6 +87,7 @@ static void copy_record(bench_record_t *record, const sampling_state_t *state)
 
         ++record->saved;
     }
+#endif
 
     if (record->saved == BENCH_RECORD_FRAMES) {
         record->state = BENCH_RECORD_COMPLETE;

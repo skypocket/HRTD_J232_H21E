@@ -56,6 +56,7 @@ typedef struct {
      * @note 可为空；当前验证构建将其绑定到 radio_io 的 H21E 发送路径。
      */
     status_t (*h21e_send)(void *ctx);
+    void (*record)(bool trigger, char *out, size_t capacity); /**< 台架软触发或查询当前录波。 */
 } debug_shell_bindings_t;
 
 /** @brief Shell 运行状态。 */

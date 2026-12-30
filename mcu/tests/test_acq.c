@@ -22,7 +22,7 @@
 
 enum {
     TEST_SAMPLE_MASK = 4095U,
-    TEST_PERIOD      = 3000U,
+    TEST_PERIOD      = SAMPLING_TICKS_PER_FRAME,
     TEST_TRIGGER     = 3000U
 };
 
@@ -49,6 +49,17 @@ bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample)
     *sample = (uint16_t)(frame & TEST_SAMPLE_MASK);
     return true;
 }
+
+#ifdef HC32F460
+bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out)
+{
+    assert(count && count <= SAMPLING_HALF_FRAMES);
+    for (uint32_t i = 0U; i < count; ++i) {
+        if (!sampling_read(epoch, frame + i, out + i)) return false;
+    }
+    return true;
+}
+#endif
 
 /** @brief 验证帧长极限、首末分片及 CRC 坏帧隔离。 */
 static void test_cmt(void)
