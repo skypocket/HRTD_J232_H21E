@@ -27,12 +27,18 @@ typedef enum {
     BENCH_RECORD_GAP
 } bench_record_state_t;
 
+#ifdef HC32F460
+typedef uint64_t record_frame_t;
+#else
+typedef uint32_t record_frame_t;
+#endif
+
 typedef struct {
     uint64_t event_tick;         /**< TIM2 CH1 捕获。 */
     uint64_t first_tick;         /**< 第一个保留样本的理论触发 tick。 */
     uint32_t epoch;              /**< 触发时有效的本地采样纪元。 */
-    uint32_t first_frame;        /**< 第一个样本在纪元中的帧号。 */
-    uint32_t trigger_frame;      /**< 事件之后第一个触发样本的纪元内帧号。 */
+    record_frame_t first_frame;        /**< 第一个样本在纪元中的帧号。 */
+    record_frame_t trigger_frame;      /**< 事件之后第一个触发样本的纪元内帧号。 */
     uint32_t saved;              /**< 已冻结的连续样本数。 */
     uint32_t skipped_events;     /**< 主线程看到的未能冻结的捕获数量。 */
     uint32_t consumed_fault;     /**< 已处理的故障捕获序号。 */

@@ -646,11 +646,9 @@ static void shell_record(bool trigger, char *out, size_t capacity)
 {
     const bench_record_t *r = &s_bench_record;
     if (trigger) {
-        uint32_t id = 0U;
-        if (r->state != BENCH_RECORD_PENDING && !s_transfer.maintenance &&
-            (!s_transfer.id || sampling_now_us() >= s_transfer.expiry)) {
-            id = sampling_test_trigger(r->consumed_fault);
-        }
+        const bool busy = r->state == BENCH_RECORD_PENDING || s_transfer.maintenance ||
+                          (s_transfer.id && sampling_now_us() < s_transfer.expiry);
+        const uint32_t id = sampling_test_trigger(r->consumed_fault, busy);
         if (id) (void)snprintf(out, capacity, "OK test_fault=%lu\r\n", (unsigned long)id);
         else (void)snprintf(out, capacity, "ERR capture busy or not ready\r\n");
         return;
@@ -695,7 +693,7 @@ static void monitor_snapshot(uint8_t *out)
         out[2] |= 4U;
         for (uint32_t i = 0U; i < 5U; ++i) j232_write_le16(out + 52U + 2U * i, values[i]);
     }
-    const uint32_t counters[] = {(uint32_t)(sampling_now_us() / 1000000U), state.frames, state.epoch, state.restarts,
+    const uint32_t counters[] = {(uint32_t)(sampling_now_us() / 1000000U), (uint32_t)state.frames, state.epoch, state.restarts,
         state.capture_lost, state.fault_count, state.pps_count, rf.tx_errors, rf.rx_overruns, rf.protocol_errors,
         ACQ_ADC_RATE_HZ, ACQ_AUX_RATE_HZ};
     for (uint32_t i = 0U; i < sizeof(counters) / sizeof(counters[0]); ++i) j232_write_le32(out + 4U + 4U * i, counters[i]);
@@ -713,6 +711,8 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
         .pending = s_bench_record.event_tick && now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U};
     uint8_t body[160]                   = {0};
     const uint16_t n                    = transfer_handle(&s_transfer, &src, session, now, m, body);
+    if (n && body[0] == J232_OK && m->opcode == J232_CLOSE && m->length == 16U)
+        sampling_release_record(s_bench_record.consumed_fault, s_bench_record.event_tick);
 #if ACQ_BENCH_BOOST
     if (n && body[0] == J232_OK && m->opcode >= J232_OFFER && m->opcode <= J232_CLOSE)
         s_boost_until = now + (m->opcode == J232_CLOSE ? 1200000U : J232_IDLE_US);
@@ -720,7 +720,9 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
     const radio_tx_meta_t meta          = {.session = session, .source = acq_identity().node, .destination = 0U, .message_id = (uint16_t)seq};
-    const io_due_t due                  = {.not_before_us = now, .finish_by_us = now + 800000U};
+    /* 读块首个补发在 240 ms 后。及时清掉无 TX_RESULT 的旧占位，避免补发再次撞忙。 */
+    const uint32_t budget_us = m->opcode == J232_READ ? 180000U : 800000U;
+    const io_due_t due = {.not_before_us = now, .finish_by_us = now + budget_us};
     uint32_t token                      = 0U;
     if (business_message_encode((uint8_t)(m->opcode | J232_RESPONSE), m->transaction, seq, body, n, bytes, sizeof(bytes), &length)) {
         return radio_io_tx_meta(&s_io, bytes, length, IO_CLASS_CONTROL, &due, &meta, &token) == OK;
@@ -852,7 +854,7 @@ static void service_status_led(void)
     sampling_get_state(&sample);
     const status_led_input_t input = {
         .epoch      = sample.epoch,
-        .frames     = sample.frames,
+        .frames     = (uint32_t)sample.frames,
         .radio_link = s_radio_ready && hd21e_f407_link_up(),
 #if CONFIG_TEST_WIRED_PPS
         .pps_locked = s_wired_slots.time_valid
@@ -930,13 +932,18 @@ void acq_app_step(void)
 #else
     bench_record_service(&s_bench_record);
 #endif
+#ifdef HC32F460
+    /* 缺口记录不可上传，仅保留死区，避免永远无法再次触发。 */
+    if (s_bench_record.state == BENCH_RECORD_GAP)
+        sampling_release_record(s_bench_record.consumed_fault, s_bench_record.event_tick);
+#endif
     radio_service();
     service_status_led();
 #ifdef HC32F460
     static uint32_t s_reset_ms = 0U;
 #if ACQ_OTA
     static uint32_t s_last_health;
-    static uint32_t s_last_frames;
+    static uint64_t s_last_frames;
 #endif
     const uint32_t ms          = acq_board_now_ms();
     if (identity_pending() || update_reset_pending()) {

@@ -48,12 +48,15 @@ typedef struct {
     uint32_t fault_count;              /**< 启动以来的有效外部故障脉冲数。 */
     uint32_t capture_lost;             /**< 输入捕获过载次数。 */
     uint32_t epoch;                    /**< 启动采样时递增，跨纪元的帧号不可混用。 */
-    uint32_t frames;                   /**< 本纪元已提交样本数，环缓冲只保留最近 61440 帧。 */
+    uint64_t frames;                   /**< 本纪元已提交样本数，环缓冲只保留最近 61440 帧。 */
     uint32_t restarts;                 /**< 采样重启总次数，含动态档的计划切换。 */
     uint64_t pps_period_ticks;         /**< 最近两次通过去毛刺检查的 PPS 间隔。 */
     uint32_t pps_rejected;             /**< 被半秒间隔门限滤除的重复上升沿数。 */
     sampling_restart_t restart_reason; /**< 最近一次采样重启原因。 */
     uint32_t restart_gap_us;           /**< 发生重启时距上次服务的标称微秒数。 */
+    uint32_t suppressed; /**< 录波未读或在死区时拒绝的触发次数。 */
+    uint32_t unread;
+    uint32_t dead_ms;
     uint32_t dma_error; /**< 最近的 DMA 故障来源，1 为 ADC1，2 为 ADC2，3 为主环地址越界。 */
 } sampling_state_t;
 
@@ -83,12 +86,14 @@ uint16_t sampling_slow_phase(uint64_t tick);
  */
 void sampling_service(void);
 /** @brief 成批冻结已提交的连续样本。返回 false 时调用方丢弃整块。 */
-bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out);
+bool sampling_read_block(uint32_t epoch, uint64_t frame, uint32_t count, uint16_t *out);
 /** @brief 调试口用同一时基触发真实 ADC 环的录波，未就绪时返回零。 */
-uint32_t sampling_test_trigger(uint32_t consumed);
+uint32_t sampling_test_trigger(uint32_t consumed, bool busy);
 
 /** @brief 升级前同时停止两组触发，退出维护时重建采样纪元。 @param[in] active 是否暂停。 */
 void sampling_maintenance(bool active);
+/** 只释放匹配的记录，触发时设定的死区保持有效。 */
+void sampling_release_record(uint32_t id, uint64_t tick);
 
 /**
  * @brief 一致地读取当前状态和两路最近的捕获结果。
@@ -120,6 +125,6 @@ uint64_t sampling_now_us(void);
  * @retval false 纪元不符、帧未提交或已被覆盖。
  * @note 仅和 sampling_service 在同一个主线程调用。
  */
-bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample);
+bool sampling_read(uint32_t epoch, uint64_t frame, uint16_t *sample);
 
 #endif

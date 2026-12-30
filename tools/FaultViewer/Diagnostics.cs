@@ -164,6 +164,9 @@ internal static class Codec
         if ((op == 0x41 || op == 0x42) && n >= 12)
             s.AppendFormat("   任务={0}   记录={1}   {2}={3}   数据={4} B", Wire.U(a, k), Wire.U(a, k + 4),
                            op == 0x41 ? "总长" : "偏移", Wire.U(a, k + 8), n - 12);
+        if (op == 0x41 && resp && n == 1 && a[k] == 1) s.Append("   支持完整读回确认");
+        if (op == 0x43 && !resp && n == 16)
+            s.AppendFormat("   完整读回确认   记录={0}   tick={1}", Wire.U(a, k + 4), BitConverter.ToUInt64(a, k + 8));
         if (type == 0x10) s.Append("   窗口=" + Wire.U(a, 8));
         if (!resp && op >= 0x43 && op <= 0x4b && (op == 0x43 || op >= 0x48) && n >= 4)
             s.Append("   任务=" + Wire.U(a, k));

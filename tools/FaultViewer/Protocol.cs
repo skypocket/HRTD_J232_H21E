@@ -285,7 +285,9 @@ internal sealed class Wire : IDisposable
             var packet = Frame(op, body);
             var clock = Stopwatch.StartNew();
             Send(packet, true);
-            while (clock.ElapsedMilliseconds < (op == 0x40 || op == 0x4c ? 430 : 680))
+            // 读块可按偏移重复请求。首次无应答时尽早补发，连续丢失时退回保守时限。
+            int limit = op == 0x42 && retry < 2 ? 240 + 200 * retry : (op == 0x40 || op == 0x4c ? 430 : 680);
+            while (clock.ElapsedMilliseconds < limit)
             {
                 cancel.ThrowIfCancellationRequested();
                 byte[] r = Parse();
@@ -461,9 +463,12 @@ internal sealed class Wire : IDisposable
         show(0, "查询采集端故障记录");
         Wave wave = new Wave(Call(0x40, new byte[0], 12));
         uint id = NextId();
+        bool confirmed = false;
         try
         {
-            Call(0x41, Words(id, wave.Id, (uint)wave.Samples.Length));
+            var grant = Call(0x41, Words(id, wave.Id, (uint)wave.Samples.Length));
+            if (grant.Length != 0 && (grant.Length != 1 || grant[0] != 1))
+                throw new InvalidDataException("未知的录波授权应答");
             for (int offset = 0; offset < wave.Samples.Length; offset += 128)
             {
                 var block = Call(0x42, Words(id, wave.Id, (uint)offset));
@@ -474,11 +479,16 @@ internal sealed class Wire : IDisposable
                 show(100 * (offset + n) / wave.Samples.Length,
                      "读取故障 " + wave.Id + "   " + (offset + n) + " / " + wave.Samples.Length + " 字节");
             }
+            if (grant.Length == 1)
+            {
+                Call(0x43, Words(id, wave.Id, (uint)wave.Tick, (uint)(wave.Tick >> 32)));
+                confirmed = true;
+            }
             return wave;
         }
         finally
         {
-            Release(id);
+            if (!confirmed) Release(id);
         }
     }
     public static void CheckImage(byte[] img)

@@ -6,7 +6,7 @@ using System.IO.Ports;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("0.7.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.7.3.0")]
 
 namespace J232
 {

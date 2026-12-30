@@ -39,12 +39,12 @@ static void begin_record(bench_record_t *record, const sampling_state_t *state)
     uint64_t elapsed = state->fault_tick - state->first_tick;
     uint64_t frame   = elapsed / SAMPLE_TICKS + (elapsed % SAMPLE_TICKS != 0U);
 
-    if (frame < BENCH_RECORD_PRE_FRAMES || frame > UINT32_MAX - BENCH_RECORD_POST_FRAMES) {
+    if (frame < BENCH_RECORD_PRE_FRAMES || frame > (record_frame_t)-1 - BENCH_RECORD_POST_FRAMES) {
         return;
     }
 
-    record->trigger_frame = (uint32_t)frame;
-    record->first_frame   = (uint32_t)frame - BENCH_RECORD_PRE_FRAMES;
+    record->trigger_frame = (record_frame_t)frame;
+    record->first_frame   = (record_frame_t)frame - BENCH_RECORD_PRE_FRAMES;
     record->first_tick    = state->first_tick + (uint64_t)record->first_frame * SAMPLE_TICKS;
     record->state         = BENCH_RECORD_PENDING;
 }
@@ -62,11 +62,11 @@ static void copy_record(bench_record_t *record, const sampling_state_t *state)
     }
 
 #ifdef HC32F460
-    const uint32_t source = record->first_frame + record->saved;
+    const record_frame_t source = record->first_frame + record->saved;
     if (source >= state->frames) return;
     uint32_t count = BENCH_RECORD_FRAMES - record->saved;
     if (count > COPY_BUDGET) count = COPY_BUDGET;
-    if (count > state->frames - source) count = state->frames - source;
+    if (count > state->frames - source) count = (uint32_t)(state->frames - source);
     if (!sampling_read_block(record->epoch, source, count, &record->samples[record->saved])) {
         record->state = BENCH_RECORD_GAP;
         return;

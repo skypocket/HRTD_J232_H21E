@@ -12,6 +12,9 @@ static uint32_t total_bytes(bool aux)
     return 2U * (BENCH_RECORD_FRAMES + (aux ? AUX_FRAMES * AUX_CHANNELS : 0U));
 }
 
+_Static_assert(2U * (BENCH_RECORD_FRAMES + AUX_FRAMES * AUX_CHANNELS) <=
+               sizeof(((transfer_t *)0)->served) * 8U * J232_BLOCK, "record bitmap");
+
 /** @brief 验证上传许可或返回升级处理结果。
  * @param[in,out] s 单会话状态。 @param[in] src 借用的快照。 @param[in] session 汇集会话。
  * @param[in] now 本地微秒。 @param[in] m 请求。 @param[out] dst 回复正文。 @param[out] n 正文字节数。 @return 协议状态。 */
@@ -79,7 +82,10 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
         if (s->maintenance || (s->id && s->record != rec)) return J232_BUSY;
         if (w->state != BENCH_RECORD_COMPLETE || w->saved != BENCH_RECORD_FRAMES || w->consumed_fault != rec ||
             j232_read_le32(p + 8) != total_bytes(src->aux != NULL)) return J232_CHANGED;
+        if (!s->id) *s = (transfer_t){0};
         s->record = rec;
+        dst[0] = 1U; /* 支持带录波号和时间戳的完整读回确认。 */
+        *n = 1U;
         s->aux    = src->aux != NULL;
     } else if (m->opcode == J232_BEGIN) {
         if (s->id && !s->maintenance) return J232_BUSY;
@@ -87,6 +93,19 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
         if (result != J232_OK) return result;
         s->maintenance = true;
     } else {
+        if (m->opcode == J232_CLOSE && m->length == 16U) {
+            if (s->maintenance || w->state != BENCH_RECORD_COMPLETE ||
+                j232_read_le32(p + 4) != w->consumed_fault ||
+                j232_read_le32(p + 8) != (uint32_t)w->event_tick ||
+                j232_read_le32(p + 12) != (uint32_t)(w->event_tick >> 32U)) return J232_CHANGED;
+            if (!s->id) return s->closed_session == session && s->closed_id == id ? J232_OK : J232_DENIED;
+            if (s->record != w->consumed_fault || s->aux != (src->aux != NULL)) return J232_CHANGED;
+            const uint32_t blocks = (total_bytes(s->aux) + J232_BLOCK - 1U) / J232_BLOCK;
+            for (uint32_t i = 0; i < blocks; ++i)
+                if (!(s->served[i / 8U] & (1U << (i % 8U)))) return J232_DENIED;
+            *s = (transfer_t){.closed_id = id, .closed_session = session};
+            return J232_OK;
+        }
         if (!s->id) return J232_DENIED;
         if (m->opcode == J232_CLOSE && m->length == 4U) {
             *s = (transfer_t){0};
@@ -108,6 +127,8 @@ static uint8_t execute(transfer_t *s, const transfer_source_t *src, uint16_t ses
                 const uint16_t value = j < BENCH_RECORD_FRAMES ? w->samples[j] : src->aux[j - BENCH_RECORD_FRAMES];
                 j232_write_le16(dst + 12U + i, value);
             }
+            const uint32_t block = offset / J232_BLOCK;
+            s->served[block / 8U] |= (uint8_t)(1U << (block % 8U));
             *n = (uint16_t)(count + 12U);
         } else
             return J232_INVALID;

@@ -2,6 +2,7 @@
 #include "main.h"
 #include "sampling.h"
 #include "aux_trigger.h"
+#include "fault_gate.h"
 #include "device/os.h"
 #include "hc32_ll.h"
 #include "dma_channels.h"
@@ -86,14 +87,32 @@ static void pps_irq(void)
     os_unlock(key);
 }
 
+static volatile fault_gate_t s_gate;
+
+/** 在同一临界区内判定、计数并发布时间戳。 */
+static uint32_t publish_fault(uint64_t tick)
+{
+    const uint64_t dead = (uint64_t)setting(CFG_DEAD) * SAMPLING_TICK_HZ;
+    const uint64_t hold = dead < SAMPLING_TICK_HZ / 4U ? SAMPLING_TICK_HZ / 4U : dead;
+    if (!fault_gate_take(&s_gate, tick, hold)) return 0U;
+    s_state.fault_tick = tick;
+    return ++s_state.fault_count;
+}
+
+void sampling_release_record(uint32_t id, uint64_t tick)
+{
+    const uint32_t key = os_lock();
+    if (s_state.fault_count == id && s_state.fault_tick == tick) s_gate.unread = false;
+    os_unlock(key);
+}
+
 /** @brief 发布 PB0 故障输入的硬件锁存时刻，任务据此寻找录波帧。 */
 static void fault_irq(void)
 {
     uint32_t key   = os_lock();
     uint32_t value = TMR6_GetCompareValue(CM_TMR6_2, TMR6_CMP_REG_B);
     TMR6_ClearStatus(CM_TMR6_2, TMR6_FLAG_MATCH_B);
-    s_state.fault_tick = capture_tick(value);
-    ++s_state.fault_count;
+    (void)publish_fault(capture_tick(value));
     os_unlock(key);
 }
 
@@ -148,20 +167,17 @@ static void check_aux_trigger(uint64_t first, uint64_t end)
     if (!mask || first < (AUX_PRE + SLOW_FIRST) * SLOW_DIV || end <= first || end - first > 128U) return;
     sampling_state_t state = {0};
     sampling_get_state(&state);
-    const uint64_t dead = (uint64_t)setting(CFG_DEAD) * SAMPLING_TICK_HZ;
-    const uint64_t hold = dead < SAMPLING_TICK_HZ / 4U ? SAMPLING_TICK_HZ / 4U : dead;
+    static bool above;
     for (uint64_t i = first; i < end; ++i) {
         const uint64_t tick = s_aux_start + (i + 1U) * AUX_TICKS;
-        if (state.fault_count && tick < state.fault_tick + hold) continue;
-        if (!((mask & 1U) && aux_trip(s_aux, (uint32_t)i, 2U, setting(CFG_VOLT_STEP), setting(CFG_VOLT_PP))) &&
-            !((mask & 2U) && aux_trip(s_aux, (uint32_t)i, 1U, setting(CFG_CURR_STEP), setting(CFG_CURR_PP)))) continue;
+        const bool trip = ((mask & 1U) && aux_trip(s_aux, (uint32_t)i, 2U, setting(CFG_VOLT_STEP), setting(CFG_VOLT_PP))) ||
+                          ((mask & 2U) && aux_trip(s_aux, (uint32_t)i, 1U, setting(CFG_CURR_STEP), setting(CFG_CURR_PP)));
+        const bool rising = trip && !above;
+        above = trip;
+        if (!rising) continue;
         const uint32_t key = os_lock();
-        if (state.fault_count == s_state.fault_count) {
-            s_state.fault_tick = tick;
-            ++s_state.fault_count;
-        }
+        if (state.fault_count == s_state.fault_count) (void)publish_fault(tick);
         os_unlock(key);
-        break;
     }
 }
 
@@ -459,16 +475,16 @@ void sampling_switch_end(void)
 
 #if CONFIG_DEBUG_SHELL
 /** @brief 主循环调用，与 PB0 中断互斥，不覆盖未消费的硬件事件。 */
-uint32_t sampling_test_trigger(uint32_t consumed)
+uint32_t sampling_test_trigger(uint32_t consumed, bool busy)
 {
     const uint32_t key = os_lock();
     const uint64_t tick = ticks_locked();
     uint32_t id = 0U;
-    if (s_active && !s_maintenance && s_state.fault_count == consumed && consumed != UINT32_MAX &&
-        tick >= s_state.first_tick + SAMPLING_TICK_HZ / 4U &&
-        (!consumed || tick - s_state.fault_tick >= SAMPLING_TICK_HZ / 4U)) {
-        s_state.fault_tick = tick;
-        id = ++s_state.fault_count;
+    if (s_gate.unread || tick < s_gate.ready_tick) {
+        if (s_gate.suppressed != UINT32_MAX) ++s_gate.suppressed;
+    } else if (!busy && s_active && !s_maintenance && s_state.fault_count == consumed && consumed != UINT32_MAX &&
+               tick >= s_state.first_tick + SAMPLING_TICK_HZ / 4U) {
+        id = publish_fault(tick);
     }
     os_unlock(key);
     return id;
@@ -556,7 +572,7 @@ void sampling_service(void)
     s_last_poll = now;
     /* 只处理本次游标快照覆盖的样本。DMA 后续写入的数据留到下次服务。 */
     while (s_pending >= SAMPLING_HALF_FRAMES) {
-        if (s_state.frames > UINT32_MAX - SAMPLING_HALF_FRAMES) {
+        if (s_state.frames > UINT64_MAX - SAMPLING_HALF_FRAMES) {
             stop_acquisition(now, SAMPLING_RESTART_COUNTER);
             return;
         }
@@ -585,6 +601,11 @@ void sampling_get_state(sampling_state_t *state)
 {
     uint32_t key = os_lock();
     *state       = s_state;
+    state->unread = s_gate.unread;
+    state->suppressed = s_gate.suppressed;
+    const uint64_t now = ticks_locked();
+    const uint32_t per_ms = SAMPLING_TICK_HZ / 1000U;
+    state->dead_ms = s_gate.ready_tick > now ? (uint32_t)((s_gate.ready_tick - now + per_ms - 1U) / per_ms) : 0U;
     os_unlock(key);
 }
 
@@ -612,11 +633,11 @@ uint64_t sampling_now_us(void)
 }
 
 /** @brief 拷贝后复核最早的样本是否被覆盖。单次最多一个发布块。 */
-bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out)
+bool sampling_read_block(uint32_t epoch, uint64_t frame, uint32_t count, uint16_t *out)
 {
     if (!out || !count || count > SAMPLING_HALF_FRAMES || epoch != s_state.epoch ||
         frame >= s_state.frames || count > s_state.frames - frame) return false;
-    uint32_t index = frame % RING_FRAMES;
+    uint32_t index = (uint32_t)(frame % RING_FRAMES);
     for (uint32_t i = 0U; i < count; ++i) {
         out[i] = s_ring[index];
         if (++index == RING_FRAMES) index = 0U;
@@ -634,7 +655,7 @@ bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_
  * @retval true 成功。
  * @retval false 纪元不符、帧未提交或已被覆盖。
  */
-bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample)
+bool sampling_read(uint32_t epoch, uint64_t frame, uint16_t *sample)
 {
     if (sample == NULL || epoch != s_state.epoch || frame >= s_state.frames || s_state.frames - frame > RING_FRAMES) {
         return false;

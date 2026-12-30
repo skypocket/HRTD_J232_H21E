@@ -10,6 +10,9 @@
  * 2026-12-16 初版。
  */
 #include "bench_record.h"
+#ifdef HC32F460
+#include "fault_gate.h"
+#endif
 #include "cmt_frame.h"
 #include "sampling.h"
 #include "slot.h"
@@ -40,7 +43,7 @@ void sampling_get_state(sampling_state_t *state)
  * @param[out] sample 成功时写入确定性测试样本。
  * @return 当前纪元已提交时为 true。
  */
-bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample)
+bool sampling_read(uint32_t epoch, record_frame_t frame, uint16_t *sample)
 {
     if (epoch != s_sampling.epoch || frame >= s_sampling.frames) {
         return false;
@@ -51,7 +54,7 @@ bool sampling_read(uint32_t epoch, uint32_t frame, uint16_t *sample)
 }
 
 #ifdef HC32F460
-bool sampling_read_block(uint32_t epoch, uint32_t frame, uint32_t count, uint16_t *out)
+bool sampling_read_block(uint32_t epoch, uint64_t frame, uint32_t count, uint16_t *out)
 {
     assert(count && count <= SAMPLING_HALF_FRAMES);
     for (uint32_t i = 0U; i < count; ++i) {
@@ -190,6 +193,21 @@ static void test_record(void)
     ++s_sampling.restarts;
     bench_record_service(&record);
     assert(record.state == BENCH_RECORD_GAP);
+#ifdef HC32F460
+    /* 触发点在旧计数边界之前，后窗必须可以跨过 2^32。 */
+    const uint64_t boundary = UINT64_C(1) << 32;
+    s_sampling.fault_tick = s_sampling.first_tick + (boundary - 100U) * TEST_PERIOD;
+    s_sampling.frames = boundary + BENCH_RECORD_POST_FRAMES;
+    ++s_sampling.fault_count;
+    for (unsigned i = 0; i < 32; ++i) bench_record_service(&record);
+    assert(record.state == BENCH_RECORD_COMPLETE && record.saved == BENCH_RECORD_FRAMES);
+    assert(record.samples[BENCH_RECORD_PRE_FRAMES + 100U] == 0U);
+    s_sampling.fault_tick += (uint64_t)TEST_PERIOD * 10000U;
+    s_sampling.frames += 10000U;
+    ++s_sampling.fault_count;
+    for (unsigned i = 0; i < 32; ++i) bench_record_service(&record);
+    assert(record.state == BENCH_RECORD_COMPLETE && record.trigger_frame == boundary + 9900U);
+#endif
 }
 
 /**
@@ -327,6 +345,20 @@ int main(void)
     test_slot();
     test_slot_api();
     test_record();
+#ifdef HC32F460
+    fault_gate_t g = {0};
+    assert(fault_gate_take(&g, 100, 20));
+    assert(!fault_gate_take(&g, 110, 20));
+    assert(!fault_gate_take(&g, 130, 20)); /* 死区先到，未确认。 */
+    assert(g.ready_tick == 120 && g.suppressed == 2);
+    g.unread = false;
+    assert(fault_gate_take(&g, 131, 20));
+    g.unread = false;
+    assert(!fault_gate_take(&g, 150, 20)); /* 先确认，死区尚未结束。 */
+    assert(fault_gate_take(&g, 151, 20) && g.suppressed == 3);
+    g.suppressed = UINT32_MAX;
+    assert(!fault_gate_take(&g, 152, 20) && g.suppressed == UINT32_MAX);
+#endif
     test_queue_and_pool();
     return 0;
 }

@@ -76,7 +76,7 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。各档使用外部 8 MHz 晶体驱动 MPLL。救援引导器保留独立的片内 HRC。
 
-Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 默认用 DMA1 CH1 接收，1 MS/s 且 HCLK 不高于 32 MHz 时用 DMA2 CH1 接收。发送使用 DMA2 CH3。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。v0.7.2 使用自循环链表，1 MS/s 档的串口接收环为 2,048 字节，其他档为 1,024 字节。见[台架联调记录](../../DESIGN.md#串口与无线联调)。
+Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 默认用 DMA1 CH1 接收，1 MS/s 且 HCLK 不高于 32 MHz 时用 DMA2 CH1 接收。ADC2 独占 DMA2 CH0。v0.7.7 起 USART1 发送由 INT005 推进，等 TC 后释放缓冲，保留 5 ms 超时保护。录波遵循[首条锁存与完整确认](../../DESIGN.md#首条故障锁存与上传确认)。串口 DMA 缓冲独立放在 SRAM1。v0.7.2 使用自循环链表，1 MS/s 档的串口接收环为 2,048 字节，其他档为 1,024 字节。见[台架联调记录](../../DESIGN.md#串口与无线联调)。
 
 PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔 0.5 s，正常的整秒锁定窗口为标称值 ±8 ms。更换晶振后保留原门限，兼容 Client 软件 PPS 的抖动。PPS 周期接近 1 s 时，可用 `timing` 的 `period_ticks` 除以上表的每点计数，估算每秒触发次数。应同时检查帧计数和重启次数，确认 ADC 与 DMA 持续工作。`reason=poll_gap` 表示主循环错过一圈 DMA 游标的核对期限，`gap_us` 为重启时的服务间隔。
 

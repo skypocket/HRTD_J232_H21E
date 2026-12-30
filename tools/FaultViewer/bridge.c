@@ -77,6 +77,56 @@ static bool up(void *ctx, const uint8_t *data, size_t n)
     s_answered                = client_receive_value(&s_client.route, acq_identity().node, peer_generation, &rx, &s_up);
     return true;
 }
+/** 丢块、重试和传统 CLOSE 都不得误确认首条锁存数据。 */
+static void confirm_tests(void)
+{
+    const transfer_source_t src = {&s_wave, s_aux, 1000000U, mock_monitor, 4376U, false};
+    transfer_t state = {0};
+    uint8_t p[16] = {0}, reply[160] = {0};
+    business_message_t m = {.transaction = 1, .counter = 1, .opcode = J232_GRANT, .body = p, .length = 12};
+    j232_write_le32(p, 17);
+    j232_write_le32(p + 4, s_wave.consumed_fault);
+    j232_write_le32(p + 8, 19456);
+    s_wave.event_tick = UINT64_C(0x100000007);
+    assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 2 && reply[1] == 1);
+    m.opcode = J232_READ;
+    for (unsigned i = 0; i < 152; ++i) {
+        j232_write_le32(p + 8, (i == 33 ? 0 : i) * 128);
+        assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 141 && reply[0] == J232_OK);
+    }
+    m.opcode = J232_CLOSE;
+    m.length = 16;
+    j232_write_le32(p + 8, 7);
+    j232_write_le32(p + 12, 1);
+    assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_DENIED);
+    m.opcode = J232_READ;
+    m.length = 12;
+    j232_write_le32(p + 8, 33 * 128);
+    assert(transfer_handle(&state, &src, 2, 4, &m, reply) == 141);
+    m.opcode = J232_CLOSE;
+    m.length = 16;
+    j232_write_le32(p + 8, 7);
+    j232_write_le32(p + 12, 2);
+    assert(transfer_handle(&state, &src, 2, 5, &m, reply) == 1 && reply[0] == J232_CHANGED);
+    j232_write_le32(p + 12, 1);
+    for (unsigned i = 0; i < 2; ++i)
+        assert(transfer_handle(&state, &src, 2, 6 + i, &m, reply) == 1 && reply[0] == J232_OK);
+    assert(!state.id && state.closed_id == 17);
+    assert(transfer_handle(&state, &src, 3, 8, &m, reply) == 1 && reply[0] == J232_DENIED);
+    m.opcode = J232_GRANT;
+    m.length = 12;
+    j232_write_le32(p + 8, 19456);
+    assert(transfer_handle(&state, &src, 2, 9, &m, reply) == 2);
+    m.opcode = J232_CLOSE;
+    m.length = 4;
+    assert(transfer_handle(&state, &src, 2, 10, &m, reply) == 1 && reply[0] == J232_OK);
+    assert(!state.id && !state.closed_id);
+    m.length = 16;
+    j232_write_le32(p + 8, 7);
+    assert(transfer_handle(&state, &src, 2, 11, &m, reply) == 1 && reply[0] == J232_DENIED);
+    s_wave.event_tick = 0;
+}
+
 /** @brief 覆盖禁止越权、失效记录、任务过期和无效镜像。 */
 static void branch_tests(void)
 {
@@ -100,7 +150,7 @@ static void branch_tests(void)
     assert(transfer_handle(&state, &src, 2, 1, &m, reply) == 1 && reply[0] == J232_DENIED);
     m.opcode = J232_GRANT;
     j232_write_le32(p + 8, 19456);
-    assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 1 && reply[0] == 0);
+    assert(transfer_handle(&state, &src, 2, 2, &m, reply) == 2 && reply[0] == 0 && reply[1] == 1);
     m.opcode = J232_ID_SET;
     assert(transfer_handle(&state, &src, 2, 3, &m, reply) == 1 && reply[0] == J232_BUSY);
     m.opcode = J232_SET;
@@ -384,6 +434,7 @@ int main(void)
     settings_init();
     identity_tests();
     settings_tests();
+    confirm_tests();
     branch_tests();
     resume_tests();
     assert(hd21e_client_init(&s_client, NULL) == OK && hd21e_client_start(&s_client) == OK);

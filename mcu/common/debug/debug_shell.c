@@ -105,13 +105,14 @@ static void command_timing(debug_shell_t *shell, const char *args)
     char text[416];
     sampling_get_state(&state);
     (void)snprintf(text, sizeof(text),
-                   "pps=%lu period_ticks=%llu rejected=%lu frames=%lu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu dma_src=%lu adc_hz=%lu\r\n",
+                   "pps=%lu period_ticks=%llu rejected=%lu frames=%llu epoch=%lu restarts=%lu reason=%s gap_us=%lu clock=%s hclk_mhz=%u uart_max_us=%lu uart_late=%lu uart_err=%lu tx_abort=%lu unread=%lu suppressed=%lu dead_ms=%lu dma_src=%lu adc_hz=%lu\r\n",
                    (unsigned long)state.pps_count, (unsigned long long)state.pps_period_ticks,
-                   (unsigned long)state.pps_rejected, (unsigned long)state.frames,
+                   (unsigned long)state.pps_rejected, (unsigned long long)state.frames,
                    (unsigned long)state.epoch, (unsigned long)state.restarts,
                    s_reasons[state.restart_reason], (unsigned long)state.restart_gap_us,
                    board_clock_xtal_ready() ? "XTAL8_PLL" : "UNVERIFIED", board_hclk_mhz(),
                    (unsigned long)uart.max_gap_us, (unsigned long)uart.late, (unsigned long)uart.errors, (unsigned long)uart.tx_aborted,
+                   (unsigned long)state.unread, (unsigned long)state.suppressed, (unsigned long)state.dead_ms,
                    (unsigned long)state.dma_error, (unsigned long)ACQ_ADC_RATE_HZ);
 #if ACQ_BENCH_BOOST
     const size_t n = strlen(text);
