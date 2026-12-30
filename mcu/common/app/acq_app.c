@@ -720,21 +720,15 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
 #endif
     uint8_t bytes[BUSINESS_MESSAGE_MAX] = {0};
     size_t length                       = 0U;
-    radio_retry_t policy = RADIO_RETRY_NONE;
-    if (queried && n && body[0] == J232_OK) {
-        if (m->opcode == J232_READ) policy = RADIO_RETRY_READ;
-        if (m->opcode == J232_OFFER) policy = RADIO_RETRY_OFFER;
-    }
-    const radio_tx_meta_t meta = {.session = session, .source = acq_identity().node, .destination = 0U,
-                                  .message_id = (uint16_t)seq, .retry_without_result = policy};
-    /* 主动通知与写操作不重发。读块、目录查询在上位机下一次重试前释放队列。 */
-    const uint32_t budget_us = (m->opcode == J232_READ || policy == RADIO_RETRY_OFFER) ? 180000U : 800000U;
-    uint64_t start = now;
+    io_due_t due;
 #if ACQ_IDLE_WFI && (ACQ_SYSCLK_MHZ == 32 || ACQ_SYSCLK_MHZ == 64)
-    /* 避开模块处理下行的时段，由调度器等待，截止时刻不变。 */
-    if (policy != RADIO_RETRY_NONE || (!queried && m->opcode == J232_OFFER)) start += 1500U;
+    const bool spaced = true;
+#else
+    const bool spaced = false;
 #endif
-    const io_due_t due = {.not_before_us = start, .finish_by_us = now + budget_us};
+    const radio_tx_policy_t policy = transfer_tx_plan(m->opcode, queried, n && body[0] == J232_OK, spaced, now, &due);
+    const radio_tx_meta_t meta = {.session = session, .source = acq_identity().node, .destination = 0U,
+                                  .message_id = (uint16_t)seq, .policy = policy};
     uint32_t token                      = 0U;
     if (business_message_encode((uint8_t)(m->opcode | J232_RESPONSE), m->transaction, seq, body, n, bytes, sizeof(bytes), &length)) {
         return radio_io_tx_meta(&s_io, bytes, length, IO_CLASS_CONTROL, &due, &meta, &token) == OK;

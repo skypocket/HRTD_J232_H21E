@@ -93,7 +93,8 @@ static void command_rfdiag(debug_shell_t *shell, const char *args)
                    "rf boot=%lu win=%lu info=%lu compact=%lu oversize=%lu unknown=%lu identity=%lu "
                    "type=%lu len=%lu value=%lu sent=%lu match=%lu stray=%lu peak_us=%lu read_miss=%lu "
                    "other_miss=%lu miss_len=%lu token=%lu margin_us=%lu changed=%lu discarded=%lu "
-                   "scan_ok=%lu short=%lu late=%lu old=%lu unready=%lu early=%lu lag_us=%lu reads=%lu other=%lu op=%lu retry=%lu offer_retry=%lu\r\n",
+                   "scan_ok=%lu short=%lu late=%lu old=%lu unready=%lu early=%lu lag_us=%lu reads=%lu other=%lu op=%lu retry=%lu offer_retry=%lu "
+                   "notices=%lu notice_miss=%lu query_miss=%lu\r\n",
                    (unsigned long)d.boot, (unsigned long)d.window, (unsigned long)d.info,
                    (unsigned long)d.compact, (unsigned long)d.oversize, (unsigned long)d.unknown,
                    (unsigned long)d.identity, (unsigned long)d.last_type, (unsigned long)d.last_length,
@@ -104,7 +105,8 @@ static void command_rfdiag(debug_shell_t *shell, const char *args)
                    (unsigned long)d.scan_ok, (unsigned long)d.scan_short, (unsigned long)d.scan_late, (unsigned long)d.scan_changed,
                    (unsigned long)d.scan_not_ready, (unsigned long)d.scan_early, (unsigned long)d.scan_max_us,
                    (unsigned long)d.first_read, (unsigned long)d.first_other, (unsigned long)d.miss_opcode,
-                   (unsigned long)d.send_retries, (unsigned long)d.offer_retries);
+                   (unsigned long)d.send_retries, (unsigned long)d.offer_retries,
+                   (unsigned long)d.notices, (unsigned long)d.notice_miss, (unsigned long)d.query_miss);
     shell_write(shell, text);
 }
 

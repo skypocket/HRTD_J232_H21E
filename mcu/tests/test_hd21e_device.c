@@ -348,7 +348,7 @@ int main(void)
 
     /* 只读块应答允许有限的模组回执补发。重发必须保持原帧和截止时刻。 */
     while (radio_take_event(&dev, &event) == OK) {}
-    request.meta.retry_without_result = RADIO_RETRY_READ;
+    request.meta.policy = RADIO_RETRY_READ;
     request.token = 0x2345U;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 180000U;
@@ -379,7 +379,7 @@ int main(void)
     assert(radio_take_event(&dev, &event) != OK);
 
     /* 普通请求不能补发。 */
-    request.meta.retry_without_result = RADIO_RETRY_NONE;
+    request.meta.policy = RADIO_RETRY_NONE;
     ++request.token;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 90000U;
@@ -418,7 +418,7 @@ int main(void)
     assert(data.tx_rejected == 1U && data.tx_partial == 1U);
 
     /* OFFER 查询只补发一次，必须复用完整帧，迟到的重复回执不完成两次。 */
-    request.meta.retry_without_result = RADIO_RETRY_OFFER;
+    request.meta.policy = RADIO_RETRY_OFFER;
     ++request.token;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 180000U;
@@ -444,7 +444,7 @@ int main(void)
     assert(radio_take_event(&dev, &event) != OK);
 
     /* 迟到的旧令牌不能取代新任务的回执，连接变化必须阻止旧任务补发。 */
-    request.meta.retry_without_result = RADIO_RETRY_READ;
+    request.meta.policy = RADIO_RETRY_READ;
     ++request.token;
     request.due.not_before_us = s_io.now_us;
     request.due.finish_by_us = s_io.now_us + 80000U;
@@ -464,6 +464,27 @@ int main(void)
 
     assert(data.diag.read_miss == 1U && data.diag.other_miss == 1U && data.diag.stray == 2U);
     assert(data.diag.miss_length == sizeof(body) && data.diag.miss_token == request.token);
+
+    /* 主动通知不沿用 OFFER 查询的重发策略。 */
+    while (radio_take_event(&dev, &event) == OK) {}
+    request.meta.policy = RADIO_NOTIFY_ONCE;
+    ++request.token;
+    request.due.not_before_us = s_io.now_us + 20000U;
+    request.due.finish_by_us = s_io.now_us + 180000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    s_io.now_us = request.due.not_before_us;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(s_io.tx_length);
+    s_io.tx_length = 0;
+    s_io.now_us += 80000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    s_io.now_us = request.due.finish_by_us + 1U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.notices == 1U && data.diag.notice_miss == 1U && !data.diag.query_miss);
+    assert(!s_io.tx_length && !data.tx_pending);
 
     /* 只给扫描接收窗留回传时间。窗口 ID 和本地硬截止不变。 */
     while (radio_take_event(&dev, &event) == OK) {}

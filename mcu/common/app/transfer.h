@@ -2,6 +2,7 @@
 #ifndef ACQ_TRANSFER_H
 #define ACQ_TRANSFER_H
 #include "bench_record.h"
+#include "device/radio_timing.h"
 #include "business_frame.h"
 #include "j232_transfer.h"
 #include <stdint.h>
@@ -26,6 +27,10 @@ typedef struct {
     uint16_t slow_phase; /**< 延迟 tick 加一，零表示未抽取。 */
     bool pending; /**< 仍在等待后窗，拒绝提前下发不完整记录。 */
 } transfer_source_t;
+/** @brief 生成发送策略和绝对期限。主动通知不重发，查询和写命令分开处理。 */
+radio_tx_policy_t transfer_tx_plan(uint8_t opcode, bool queried, bool success, bool spaced,
+                                   uint64_t now, io_due_t *due);
+
 /** @brief 单节点主循环处理已校验的业务命令，先检查授权再读取样本。
  * @param[in,out] state 由调用方零初始化。 @param[in] src 本轮快照，借用至返回。
  * @param[in] session 非零连接会话。 @param[in] now 单调微秒。 @param[in] msg 已解析请求。

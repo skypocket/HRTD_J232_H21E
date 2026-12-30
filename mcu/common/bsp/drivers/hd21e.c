@@ -525,7 +525,7 @@ static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
     data->tx_token       = request->token;
     data->tx_generation  = request->generation;
     data->tx_due         = request->due;
-    data->tx_policy = request->meta.retry_without_result;
+    data->tx_policy = request->meta.policy;
     data->tx_retries_left = data->tx_policy == RADIO_RETRY_READ ? 2U :
                             data->tx_policy == RADIO_RETRY_OFFER ? 1U : 0U;
     data->generation     = request->generation;
@@ -737,7 +737,11 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
             if (data->tx_sent) {
                 ++data->tx_no_result;
                 if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.read_miss;
-                else ++data->diag.other_miss;
+                else {
+                    ++data->diag.other_miss;
+                    if (data->tx_policy == RADIO_NOTIFY_ONCE) ++data->diag.notice_miss;
+                    if (data->tx_policy == RADIO_RETRY_OFFER) ++data->diag.query_miss;
+                }
                 data->diag.miss_length = data->tx_length;
                 data->diag.miss_opcode = data->tx_length > 1U ? data->tx_message[1] : 0U;
                 data->diag.miss_token = data->tx_token;
@@ -773,6 +777,7 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 } else {
                     if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.first_read;
                     else ++data->diag.first_other;
+                    if (data->tx_policy == RADIO_NOTIFY_ONCE) ++data->diag.notices;
                     data->tx_first_us = now_us;
                     data->tx_margin = (uint32_t)(data->window_end_us - now_us);
                     data->tx_first_window = data->window_id;

@@ -439,6 +439,23 @@ static void rescue_exchange(const char *line)
     fflush(stdout);
 }
 
+/** 首条通知回执丢失也不能阻塞 600 ms 后的目录查询。 */
+static void transfer_timing_tests(void)
+{
+    const uint64_t now = UINT64_C(0x100000000);
+    io_due_t notice, query, other;
+    assert(transfer_tx_plan(J232_OFFER, false, true, true, now, &notice) == RADIO_NOTIFY_ONCE);
+    assert(transfer_tx_plan(J232_OFFER, true, true, true, now + 600000U, &query) == RADIO_RETRY_OFFER);
+    assert(notice.finish_by_us < query.not_before_us);
+    assert(notice.not_before_us == now + 20000U && notice.finish_by_us == now + 180000U);
+    assert(query.not_before_us == now + 601500U && query.finish_by_us == now + 780000U);
+    assert(transfer_tx_plan(J232_OFFER, true, false, true, now, &other) == RADIO_RETRY_NONE);
+    assert(transfer_tx_plan(J232_READ, true, true, true, now, &other) == RADIO_RETRY_READ);
+    assert(other.not_before_us == now + 1500U && other.finish_by_us == now + 180000U);
+    assert(transfer_tx_plan(J232_CLOSE, true, true, true, now, &other) == RADIO_RETRY_NONE);
+    assert(other.not_before_us == now && other.finish_by_us == now + 800000U);
+}
+
 /** @brief 使用标准输入输出与上位机测试进程交互，不接触串口。 @return 所有断言通过时为零。 */
 int main(void)
 {
@@ -457,6 +474,7 @@ int main(void)
     settings_init();
     identity_tests();
     settings_tests();
+    transfer_timing_tests();
     confirm_tests();
     branch_tests();
     resume_tests();

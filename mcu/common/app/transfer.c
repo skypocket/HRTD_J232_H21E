@@ -6,6 +6,23 @@
 #include "settings.h"
 #include <string.h>
 
+radio_tx_policy_t transfer_tx_plan(uint8_t opcode, bool queried, bool success, bool spaced,
+                                   uint64_t now, io_due_t *due)
+{
+    radio_tx_policy_t policy = RADIO_RETRY_NONE;
+    if (!queried && opcode == J232_OFFER) policy = RADIO_NOTIFY_ONCE;
+    else if (queried && success && opcode == J232_OFFER) policy = RADIO_RETRY_OFFER;
+    else if (queried && success && opcode == J232_READ) policy = RADIO_RETRY_READ;
+
+    /* 通知刚建窗时留出模块准备时间。丢失回执也不能用旧的 800 ms 占位拖住查询。 */
+    const bool short_slot = opcode == J232_READ || policy == RADIO_RETRY_OFFER || policy == RADIO_NOTIFY_ONCE;
+    const uint32_t budget = short_slot ? 180000U : 800000U;
+    uint32_t delay = 0U;
+    if (spaced && policy != RADIO_RETRY_NONE) delay = policy == RADIO_NOTIFY_ONCE ? 20000U : 1500U;
+    *due = (io_due_t){.not_before_us = now + delay, .finish_by_us = now + budget};
+    return policy;
+}
+
 /** @brief 返回纯样本字节数。 @param[in] aux 是否包含同次四路录波。 @return 主通道在前，四路交织在后。 */
 static uint32_t total_bytes(bool aux)
 {
