@@ -200,13 +200,26 @@ internal sealed class Wire : IDisposable
         buf.AddRange(bytes);
         if (trace != null) trace.Record(false, bytes);
     }
-    void Send(byte[] packet)
+    // Client v0.6.0 的 UART0 按空闲事件交付。长帧分次写串口，协议层仍是一帧。
+    internal static void WriteClientFrame(byte[] packet, Action<byte[], int, int> write, Action<int> pause)
+    {
+        int offset = 0;
+        while (packet.Length - offset > 64)
+        {
+            write(packet, offset, 50);
+            offset += 50;
+            pause(8);
+        }
+        write(packet, offset, packet.Length - offset);
+    }
+    void Send(byte[] packet, bool clientFrame = false)
     {
         if (exchange == null)
         {
             try
             {
-                port.Write(packet, 0, packet.Length);
+                if (clientFrame) WriteClientFrame(packet, port.Write, Thread.Sleep);
+                else port.Write(packet, 0, packet.Length);
             }
             catch (TimeoutException ex)
             {
@@ -271,7 +284,7 @@ internal sealed class Wire : IDisposable
             cancel.ThrowIfCancellationRequested();
             var packet = Frame(op, body);
             var clock = Stopwatch.StartNew();
-            Send(packet);
+            Send(packet, true);
             while (clock.ElapsedMilliseconds < (op == 0x40 || op == 0x4c ? 430 : 680))
             {
                 cancel.ThrowIfCancellationRequested();

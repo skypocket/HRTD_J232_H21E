@@ -136,6 +136,23 @@ internal sealed partial class Viewer
         }
         using (var wire = new Wire("", 0, 1, CancellationToken.None, p => new byte[0]))
         {
+            foreach (int size in new[] { 1, 28, 29, 64, 78, 79, 128 })
+            {
+                var frame = wire.Frame(0x44, new byte[size]);
+                int pauses = 0, writes = 0;
+                using (var data = new MemoryStream())
+                {
+                    Wire.WriteClientFrame(frame, (buf, offset, n) => {
+                        if (n > 64 || n < 1 || offset != data.Length) throw new Exception("串口片段边界");
+                        data.Write(buf, offset, n);
+                        ++writes;
+                    }, ms => {
+                        if (ms != 8 || writes != ++pauses) throw new Exception("串口片段间隔");
+                    });
+                    if (writes != pauses + 1 || (frame.Length <= 64) != (writes == 1) ||
+                        !Same(frame, data.ToArray())) throw new Exception("串口分段帧");
+                }
+            }
             if (wire.Echo(new byte[1], 2,
                           (i, t) =>
                           {}) != 0)

@@ -18,6 +18,8 @@
 
 static struct {
     uint64_t now_us;  /**< 模拟本地时间。 */
+    uint64_t reset_start;
+    uint64_t reset_end;
     bool ready;       /**< READY 引脚。 */
     bool wake;        /**< WAKE 输出。 */
     uint8_t rx[512];  /**< 待注入的 UART 字节。 */
@@ -87,14 +89,15 @@ static bool fake_ready(void *ctx)
 }
 
 /**
- * @brief 忽略复位边沿，测试在复位前已注入 BOOT，由后续 step 接收。
+ * @brief 记录复位边沿，测试在复位前已注入 BOOT，由后续 step 接收。
  * @param[in] ctx 未使用。
  * @param[in] asserted 复位是否为低。
  */
 static void fake_reset(void *ctx, bool asserted)
 {
     (void)ctx;
-    (void)asserted;
+    if (asserted) s_io.reset_start = s_io.now_us;
+    else s_io.reset_end = s_io.now_us;
 }
 
 /**
@@ -198,6 +201,8 @@ int main(void)
 
     assert(hd21e_bind(&dev, &config, &data) == OK);
     assert(radio_init(&dev) == OK);
+    assert(s_io.reset_start == 100000U && s_io.reset_end == s_io.reset_start + 13000U);
+    assert(s_io.now_us == s_io.reset_end + 2000U);
     assert(!data.boot_seen);
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(data.boot_seen);
@@ -312,6 +317,28 @@ int main(void)
     assert(radio_take_event(&dev, &event) == OK);
     assert(event.kind == RADIO_EVENT_RX && event.data_len == rx.length &&
            event.frame_type == H21E_DATA_RX);
+
+    /* 窗口确认丢失时只补发一次，原编号的迟到回执不得激活补发窗口。 */
+    radio_window_t retry = window;
+    retry.start_us = s_io.now_us;
+    retry.end_us   = s_io.now_us + 500000U;
+    assert(radio_open_rx(&dev, &retry) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(decode_last_sent(&window_set) && window_set.token == 2U);
+    s_io.now_us += 49999U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.window_id == 2U);
+    (void)radio_step(&dev, ++s_io.now_us, 4U);
+    assert(decode_last_sent(&window_set) && window_set.token == 3U);
+    state.payload[0] = 2U;
+    inject(&state);
+    s_io.now_us += 60000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!data.window_accepted && data.window_id == 3U);
+    state.payload[0] = 3U;
+    inject(&state);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.window_active && data.window_end_us == retry.end_us);
 
     assert(radio_stop(&dev, s_io.now_us + 1000U) == OK);
     assert(!s_io.wake);

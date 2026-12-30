@@ -313,7 +313,7 @@
           </ArmAdsMisc>
           <Cads>
             <interw>1</interw>
-            <Optim>1</Optim>
+            <Optim>3</Optim>
             <oTime>0</oTime>
             <SplitLS>0</SplitLS>
             <OneElfS>1</OneElfS>
@@ -337,7 +337,7 @@
             <v6Rtti>0</v6Rtti>
             <VariousControls>
               <MiscControls>-std=c11 -Wall -Wextra</MiscControls>
-              <Define>HC32F460,USE_DDL_DRIVER,ACQ_LOW_POWER=0,ACQ_SYSCLK_MHZ=32,ACQ_ADC_RATE_HZ=1000000</Define>
+              <Define>HC32F460,USE_DDL_DRIVER,ACQ_LOW_POWER=0,ACQ_SYSCLK_MHZ=64,ACQ_ADC_RATE_HZ=1000000</Define>
               <Undefine></Undefine>
               <IncludePath>..\port;..\ddl\inc;..\hc32f460keta_template\common;..\hc32f460keta_template\example\GCC\CMSIS\Core\Include;..\..\common;..\..\common\app;..\..\common\bsp;..\..\common\bsp\drivers;..\..\common\device;..\..\common\middleware;..\..\common\protocol;..\..\common\debug;..\..\..\common\protocol</IncludePath>
             </VariousControls>

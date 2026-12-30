@@ -33,6 +33,14 @@
 void board_init(void);
 /** @brief 读取 CMU 的系统时钟选择、MPLL 输入源及两级稳定标志。 */
 bool board_clock_xtal_ready(void);
+/** @brief 主循环读取 USART1 接收轮询的最大间隔和丢流次数。 */
+typedef struct {
+    uint32_t max_gap_us;
+    uint32_t late;
+    uint32_t errors;
+    uint32_t tx_aborted;
+} board_uart_stats_t;
+board_uart_stats_t board_uart_stats(void);
 #if CONFIG_DEBUG_SHELL
 /** @brief 推进 USART3 调试应答，每次最多提交一个字节到硬件。 */
 void board_debug_uart_service(void);

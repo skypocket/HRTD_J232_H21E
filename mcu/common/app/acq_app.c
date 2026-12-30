@@ -539,8 +539,19 @@ static void schedule_wired_window(uint64_t now_us)
     }
 
     radio_window_t window = {0};
-    if (slot_plan(&s_wired_slots, now_us, &window) != OK ||
-        window.start_us - now_us > 40000U ||
+    if (slot_plan(&s_wired_slots, now_us, &window) != OK) return;
+#if defined(HC32F460) && CONFIG_DEBUG_SHELL
+    /* 工作台命令异步到达。空闲段只开连接接收，给下一计划窗保留 40 ms 预唤醒。 */
+    if (window.start_us > now_us + 50000U) {
+        const uint64_t round_end  = s_wired_slots.pps_us + 1000000U;
+        const uint64_t listen_end = window.start_us > round_end ? round_end : window.start_us - 40000U;
+        if (listen_end > now_us + 10000U) {
+            (void)radio_io_window(&s_io, now_us, listen_end, HD21E_CONNECT_RX);
+        }
+        return;
+    }
+#endif
+    if (window.start_us - now_us > 40000U ||
         window.start_us - s_wired_slots.pps_us >= 1000000U) {
         return;
     }

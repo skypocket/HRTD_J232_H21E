@@ -18,6 +18,7 @@
 
 enum {
     HD21E_WINDOW_MAX_US    = 10000000U,
+    HD21E_WINDOW_RETRY_US  = 50000U,
     HD21E_POLL_BYTES       = 64U,
     HD21E_POLL_INTERVAL_US = 1000U,
     HD21E_READY_SCAN       = 1U,
@@ -307,9 +308,8 @@ static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t
         h21e_uart_gap(&data->uart);
     }
 
+    h21e_record_t record = {0};
     for (size_t i = 0U; i < count; ++i) {
-        h21e_record_t record = {0};
-
         if (h21e_receive_uart(&data->uart, bytes[i], &record)) {
             if (record.type == H21E_INSTALLED) {
                 j232_identity_t echoed;
@@ -345,7 +345,8 @@ static status_t hd21e_init_device(radio_dev_t *dev)
         .tx_power_dbm  = 0};
 
     config->io.reset(config->io.ctx, true);
-    config->io.delay_us(config->io.ctx, 1000U);
+    /* 1 ms 节拍的首个周期可能不足一毫秒，给 PB10 留出至少 12 ms。 */
+    config->io.delay_us(config->io.ctx, 13000U);
     config->io.reset(config->io.ctx, false);
     config->io.delay_us(config->io.ctx, 2000U);
 
@@ -530,6 +531,7 @@ static status_t hd21e_open_rx(radio_dev_t *dev, const radio_window_t *window)
         ++data->window_id;
     }
 
+    data->window_retried   = false;
     data->window_requested = true;
     data->window_sent      = false;
     data->window_accepted  = false;
@@ -642,6 +644,13 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 ++data->wake_count;
             }
 
+            /* 仅重试窗口控制帧。Server 要求编号递增，迟到的旧确认不能打开新窗。 */
+            if (data->window_sent && !data->window_accepted && !data->window_retried &&
+                now_us >= data->window_retry_us && data->window_end_us - now_us > HD21E_WINDOW_RETRY_US) {
+                ++data->window_id;
+                data->window_retried = true;
+                data->window_sent    = false;
+            }
             if (!data->window_sent && data->boot_seen &&
                 config->io.ready(config->io.ctx)) {
                 uint64_t start       = data->window_start_us > now_us ? data->window_start_us : now_us;
@@ -654,7 +663,8 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                     make_window_record(data->window_id, data->window_flags,
                                        open_after, close_after, &record);
                     if (send_record(config, &record)) {
-                        data->window_sent = true;
+                        data->window_sent     = true;
+                        data->window_retry_us = now_us + HD21E_WINDOW_RETRY_US;
                     }
                 }
             }

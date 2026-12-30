@@ -59,6 +59,8 @@ typedef struct {
     uint32_t window_token;                   /**< 当前窗口令牌。 */
     uint64_t window_start_us;                /**< 窗口起点。 */
     uint64_t window_end_us;                  /**< 窗口终点。 */
+    uint64_t window_retry_us;                /**< 未收到窗口确认时允许重发的时刻。 */
+    bool window_retried;                     /**< 每个逻辑窗口最多补发一次。 */
     uint8_t window_flags;                    /**< WINDOW_SET 方向位。 */
     uint8_t window_ready;                    /**< 模组最近确认可用且本窗请求过的方向位。 */
     uint8_t tx_message[H21E_BUSINESS_MAX];   /**< 待发业务消息正文。 */

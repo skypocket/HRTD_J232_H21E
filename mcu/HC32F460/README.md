@@ -6,7 +6,7 @@ Keil 工程为 `MDK-ARM/ACQ_HC32F460.uvprojx`，沿用随板 KETA 启动模板�
 
 | Keil 目标（推荐配置） | 宏 | 运行配置 |
 | --- | --- | --- |
-| ACQ_F460_Debug | `ACQ_LOW_POWER=0` | 采样与 H21E 业务、USART3 调试口、状态灯 |
+| ACQ_F460_Debug | `ACQ_LOW_POWER=0` | 64 MHz、1 MS/s、H21E 业务与空闲段接收、USART3 调试口、状态灯 |
 | ACQ_F460_LowPower | `ACQ_LOW_POWER=1` | 采样与 H21E 业务，主循环空闲时执行 WFI |
 
 实际功能以 Keil Define 为准。若 Debug 目标也设为 `ACQ_LOW_POWER=1`，需改为 `0` 并重新编译才能使用调试命令。低功耗目标不初始化 USART3 和状态灯 GPIO。USB、SDIO、CAN、SPI、I²C 及其他未使用外设保持时钟关闭。连续 ADC、DMA、定时器和业务 USART 保持运行，WFI 暂停 CPU。SysTick 保留 1 ms 调度节拍。
@@ -41,7 +41,7 @@ v0.7.1 起三种采集应用均要求 X3 已焊接 8 MHz 无源晶体。PH0、PH
 | --- | --- |
 | `help` | 显示命令帮助 |
 | `status` | 读取 PPS、故障捕获、采样计数、H21E 链路和发送窗口状态 |
-| `timing` | 核对 `clock=XTAL8_PLL` 和 HCLK，读取相邻 PPS 原始 tick、拒绝边沿数和最近的 ADC 重启原因 |
+| `timing` | 核对 `clock=XTAL8_PLL` 和 HCLK，读取相邻 PPS 原始 tick、拒绝边沿数和最近的 ADC 重启原因，以及 USART1 的轮询间隔、接收缺口和发送中止次数 |
 | `version` | 查询固件及协议版本 |
 | `h21e` | 提交一条 H21E 台架业务测试帧，返回本地提交状态 |
 
@@ -67,7 +67,7 @@ USART3 接收中断先缓存字节，由主循环解析命令。验证 `help` �
 
 低速两档按 `ACQ_SYSCLK_MHZ` 选择 64、32、16 或 8 MHz HCLK，采样时间为 56 个 ADC 周期。DMA 先写入 1,024 点缓冲，再按 256 点复制到录波环。各档使用外部 8 MHz 晶体驱动 MPLL。救援引导器保留独立的片内 HRC。
 
-Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH3 发送。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。
+Timer6_2 负责 PPS 和故障硬件捕获，并用同一个比较事件启动 Timer6_1 和 Timer6_3。首次启动优先选择 PPS 后 10 ms，无 PPS 时使用本地时基。无线 USART1 通过 DMA1 CH1 接收、DMA2 CH3 发送。ADC2 独占 DMA2 CH0。发送方由 DMA 完成中断撤销请求，SysTick 在 5 ms 超时时强制关闭通道。串口 DMA 缓冲独立放在 SRAM1。v0.7.2 使用自循环链表，1 MS/s 档的串口接收环为 2,048 字节，其他档为 1,024 字节。见[台架联调记录](../../DESIGN.md#串口与无线联调)。
 
 PA9 启用 Timer6 输入滤波。连续两次接受的 PPS 上升沿至少间隔 0.5 s，正常的整秒锁定窗口为标称值 ±8 ms。更换晶振后保留原门限，兼容 Client 软件 PPS 的抖动。PPS 周期接近 1 s 时，可用 `timing` 的 `period_ticks` 除以上表的每点计数，估算每秒触发次数。应同时检查帧计数和重启次数，确认 ADC 与 DMA 持续工作。`reason=poll_gap` 表示主循环错过一圈 DMA 游标的核对期限，`gap_us` 为重启时的服务间隔。
 

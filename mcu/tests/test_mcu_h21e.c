@@ -139,7 +139,7 @@ int main(void)
     assert(hd21e_f407_bind() == OK);
     radio_dev_t *dev = hd21e_f407_device();
     assert(radio_init(dev) == OK);
-    assert(s_reset == GPIO_PIN_SET && s_now_us == 3000U);
+    assert(s_reset == GPIO_PIN_SET && s_now_us == 15000U);
 
     const radio_window_t window = {
         .start_us = s_now_us + 10U, .end_us = s_now_us + 500U, .mask = 1U, .token = 5U, .generation = 1U};
