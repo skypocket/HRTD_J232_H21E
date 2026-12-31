@@ -1,11 +1,11 @@
-/** @file power_matrix.h @brief 仅供 64 MHz 独立功耗台架，从 board.c 引入。 */
+/** @file power_matrix.h @brief 仅供 32 / 64 MHz 独立功耗台架，从 board.c 引入。 */
 #ifndef ACQ_POWER_MATRIX_H
 #define ACQ_POWER_MATRIX_H
 #include "sampling.h"
 #include "settings.h"
 
-#if ACQ_SYSCLK_MHZ != 64 || ACQ_OTA || ACQ_LOW_POWER || ACQ_IDLE_WFI || ACQ_BENCH_BOOST
-#error "Power matrix requires standalone 64 MHz Debug"
+#if (ACQ_SYSCLK_MHZ != 64 && ACQ_SYSCLK_MHZ != 32) || ACQ_OTA || ACQ_LOW_POWER || ACQ_IDLE_WFI || ACQ_BENCH_BOOST
+#error "Power matrix requires standalone 32/64 MHz Debug"
 #endif
 
 /* 复位后只接受一次 SWD SRAM 选择。选项 0x100 为 HRC，0x200 开启 Flash Cache。 */
@@ -21,6 +21,16 @@ typedef struct {
 } power_matrix_t;
 static volatile power_matrix_t s_power;
 static uint32_t s_power_mode;
+
+#if ACQ_SYSCLK_MHZ == 32
+#include "power_components.h"
+#else
+static bool component_valid(uint32_t mode)
+{
+    (void)mode;
+    return false;
+}
+#endif
 
 bool board_power_idle(void)
 {
@@ -38,12 +48,16 @@ static void power_clock_init(void)
     const uint32_t mode = request & 0xffU;
     s_power_mode = mode;
     if (request > 0x3ffU || !mode || (mode > PM_HALF_PLL && mode < PM_IDLE) ||
-        (mode > PM_NO_PGA && mode != PM_APP && mode != PM_APP_SLEEP) || (mode < PM_IDLE && mode != request)) Error_Handler();
+        (mode > PM_NO_PGA && mode != PM_APP && mode != PM_APP_SLEEP && !component_valid(mode)) || (mode < PM_IDLE && mode != request)) Error_Handler();
     const bool app_clock = mode >= PM_IDLE;
     const bool internal = app_clock ? (request & PM_INTERNAL) != 0U : (mode != PM_XTAL && mode != PM_XTAL_PLL);
     const bool use_pll = app_clock || mode == PM_HRC_PLL || mode == PM_XTAL_PLL || mode == PM_HALF_PLL;
     LL_PERIPH_WE(LL_PERIPH_ALL);
     SRAM_SetWaitCycle(SRAM_SRAM_ALL, SRAM_WAIT_CYCLE1, SRAM_WAIT_CYCLE1);
+#if ACQ_SYSCLK_MHZ == 32
+    SRAM_SetWaitCycle(SRAM_SRAM12, SRAM_WAIT_CYCLE0, SRAM_WAIT_CYCLE0);
+    if (CM_SRAMC->WTCR & (SRAMC_WTCR_SRAM12_RWT | SRAMC_WTCR_SRAM12_WWT)) Error_Handler();
+#endif
     if (EFM_SetWaitCycle(EFM_WAIT_CYCLE3) != LL_OK || CLK_HrcCmd(ENABLE) != LL_OK) Error_Handler();
     if (request & PM_CACHE) EFM_CacheCmd(ENABLE);
     if (!internal || mode == PM_HRC_XTAL) start_xtal();
@@ -54,9 +68,9 @@ static void power_clock_init(void)
         pll.PLLCFGR_f.PLLSRC = internal ? CLK_PLL_SRC_HRC : CLK_PLL_SRC_XTAL;
         pll.PLLCFGR_f.PLLM = (internal ? HRC_VALUE : XTAL_VALUE) / 4000000U - 1U;
         pll.PLLCFGR_f.PLLN = 63U;
-        pll.PLLCFGR_f.PLLP = 3U;
+        pll.PLLCFGR_f.PLLP = 256U / ACQ_SYSCLK_MHZ - 1U;
         pll.PLLCFGR_f.PLLQ = ACQ_ADC_FAST ? 4U : 3U;
-        pll.PLLCFGR_f.PLLR = 3U;
+        pll.PLLCFGR_f.PLLR = pll.PLLCFGR_f.PLLP;
         if (CLK_PLLInit(&pll) != LL_OK) Error_Handler();
     }
     const uint32_t half = CLK_EXCLK_DIV2 | CLK_PCLK0_DIV2 | CLK_PCLK1_DIV2 |
@@ -69,7 +83,7 @@ static void power_clock_init(void)
     if (!internal && CLK_HrcCmd(DISABLE) != LL_OK) Error_Handler();
     if (app_clock && ACQ_ADC_FAST) CLK_SetPeriClockSrc(CLK_PERIPHCLK_PLLQ);
     SystemCoreClockUpdate();
-    const uint32_t expected = app_clock ? 64000000U : (!internal ? XTAL_VALUE : HRC_VALUE / (divide ? 2U : 1U));
+    const uint32_t expected = app_clock ? ACQ_SYSCLK_MHZ * 1000000U : (!internal ? XTAL_VALUE : HRC_VALUE / (divide ? 2U : 1U));
     s_power.hclk = CLK_GetBusClockFreq(CLK_BUS_HCLK);
     s_power.sys = CM_CMU->CKSWR & CMU_CKSWR_CKSW;
     s_power.div = CM_CMU->SCFGR;
@@ -84,7 +98,28 @@ static void power_clock_init(void)
 static void power_tick(void)
 {
     ++s_power.ticks;
-    if (s_power.state != 0x504D0003U || (s_power_mode < PM_PAUSED || (s_power_mode > PM_BOTH && s_power_mode != PM_NO_PGA))) return;
+    if (s_power.state != 0x504D0003U) return;
+    const uint32_t mode = s_power_mode;
+#if ACQ_SYSCLK_MHZ == 32
+    if (mode >= PM_PAIR_IDLE) {
+        if (mode >= PM_PAIR_DMA && DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH1 | DMA_FLAG_REQ_ERR_CH1)) ++s_power.errors;
+    } else if (mode >= PM_UART_IDLE) {
+        component_uart_tick(mode);
+        return;
+    }
+    if (mode < PM_TIMER1 && (mode < PM_PAUSED || mode > PM_BOTH) && mode != PM_NO_PGA) return;
+    /* 停用 DMA 时用 EOCA 的逐毫秒再置位代替地址变化，不能把这个计数当成点数。 */
+    if (mode == PM_CONVERT1 || mode == PM_BOTH_NO_DMA) {
+        if (ADC_GetStatus(CM_ADC1, ADC_FLAG_EOCA)) ++s_power.primary;
+        ADC_ClearStatus(CM_ADC1, ADC_FLAG_EOCA);
+    }
+    if (mode == PM_CONVERT2 || mode == PM_BOTH_NO_DMA) {
+        if (ADC_GetStatus(CM_ADC2, ADC_FLAG_EOCA)) ++s_power.aux;
+        ADC_ClearStatus(CM_ADC2, ADC_FLAG_EOCA);
+    }
+#else
+    if ((mode < PM_PAUSED || mode > PM_BOTH) && mode != PM_NO_PGA) return;
+#endif
     const uint32_t x = CM_DMA1->MONDAR0, y = CM_DMA2->MONDAR0;
     if (s_power.last_primary != x) ++s_power.primary;
     if (s_power.last_aux != y) ++s_power.aux;
@@ -105,7 +140,14 @@ static void power_run(void)
         FCG_Fcg3PeriphClockCmd(FCG3_PERIPH_ADC1 | FCG3_PERIPH_ADC2, ENABLE);
     if (mode == PM_UART_GATE || mode == PM_GATES)
         FCG_Fcg1PeriphClockCmd(FCG1_PERIPH_USART1 | FCG1_PERIPH_USART3, ENABLE);
-    if ((mode >= PM_PAUSED && mode <= PM_BOTH) || mode == PM_NO_PGA) {
+    bool sample = (mode >= PM_PAUSED && mode <= PM_BOTH) || mode == PM_NO_PGA;
+#if ACQ_SYSCLK_MHZ == 32
+    if (mode >= PM_PAIR_IDLE) sample = true;
+    else if (mode >= PM_UART_IDLE) component_uart(mode);
+    else if (mode >= PM_TIMER1) sample = true;
+    else if (mode >= PM_DMA1_GATE) component_gate(mode);
+#endif
+    if (sample) {
         sampling_state_t state = {0};
         settings_init();
         sampling_init();
@@ -116,6 +158,10 @@ static void power_run(void)
         } while (!state.frames);
         TMR6_HWStartCmd(CM_TMR6_1, DISABLE);
         TMR6_HWStartCmd(CM_TMR6_3, DISABLE);
+#if ACQ_SYSCLK_MHZ == 32
+        if (mode >= PM_PAIR_IDLE) component_uart(mode);
+        else if (mode >= PM_TIMER1) component_adc(mode);
+#endif
         if (mode == PM_PAUSED || mode == PM_NO_PGA || mode == PM_AUX) TMR6_Stop(CM_TMR6_1);
         if (mode == PM_PAUSED || mode == PM_NO_PGA || mode == PM_PRIMARY) TMR6_Stop(CM_TMR6_3);
     }

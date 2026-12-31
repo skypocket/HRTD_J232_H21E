@@ -15,8 +15,8 @@ if (($DmaStress -or $ReferenceWait) -and (!$Idle -or $MHz.Count -ne 1 -or $MHz[0
     throw 'DMA comparison requires -MHz 32 -Idle'
 }
 if ($PowerMatrix) {
-    if ($Idle -or $Boost -or $Cache -or $MHz.Count -ne 1 -or $MHz[0] -ne 64) {
-        throw 'PowerMatrix requires -MHz 64 and no other clock options'
+    if ($Idle -or $Boost -or $Cache -or $MHz.Count -ne 1 -or $MHz[0] -notin 32,64 -or ($MHz[0] -eq 32 -and $AdcHz -ne 1000000)) {
+        throw 'PowerMatrix requires -MHz 64 or -MHz 32 (1 MS/s), no other clock options'
     }
 }
 if ($Idle) {
