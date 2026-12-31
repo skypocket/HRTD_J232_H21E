@@ -29,7 +29,7 @@ def create_report(output, title, author="", version="V1.0", revision="首次编�
             data = source.read(name)
             if name == "[Content_Types].xml":
                 data = data.replace(b".template.main+xml", b".document.main+xml")
-            elif name in ("word/document.xml", "word/footer1.xml"):
+            elif name in ("word/document.xml", "word/header1.xml"):
                 xml = fields.sub(lambda match: escape(values[match[0]]), data.decode("utf-8"))
                 data = xml.encode("utf-8")
             target.writestr(name, data)
