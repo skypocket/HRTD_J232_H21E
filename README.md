@@ -53,6 +53,14 @@ Keil 固件输出到 `mcu/HC32F460/MDK-ARM/output/<目标名>/`，EIDE 输出到
 | [tools](tools/) | 串口自检、功耗采集工具和离线测试入口 |
 | [firmware-baseline](firmware-baseline/) | 建库基线 `baseline/server-idle-sleep-20261222`，含 F407 及 H21E 两端的历史固件与 SHA-256 清单。此处没有 HC32F460 固件 |
 
+## 测试报告
+
+新报告使用 [Word 模板](tools/TestReport/测试报告模板.dotx)。也可用 Python 3 新建，参数和排版约定见[测试报告模板](DESIGN.md#测试报告模板)。
+
+```powershell
+python tools/TestReport/new_report.py "J232 采集测试报告" -o data/采集测试报告.docx
+```
+
 ## 离线验证
 
 在仓库根目录运行 `pwsh -File .\tools\test.ps1`，需要 GCC。脚本依次执行 MCU、Server、Client、公共协议测试和串口帧自检，不会烧录或打开串口。MCU 录波测试沿用 F407 的采样参数，HC32F460 的实际采样与功耗仍需台架验证。

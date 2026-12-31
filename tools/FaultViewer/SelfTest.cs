@@ -31,7 +31,9 @@ internal sealed partial class Viewer
         var report = new PowerReport { Notes = "=1+2<script>", Mcu = "test A", Server = "test B", Client = "test C" };
         string copy = report.CopyTo(raw, dir, 0);
         string html = File.ReadAllText(Path.Combine(copy, "report.html"));
-        if (!html.Contains("test C") || !html.Contains("&lt;script&gt;") || !html.Contains("data:image/png") ||
+        if (!html.Contains("class='paper cover'") || !html.Contains("<th>修订记录</th>") ||
+            !html.Contains("<nav class='paper'>目录") || !html.Contains("id='setup'") ||
+            !html.Contains("test C") || !html.Contains("&lt;script&gt;") || !html.Contains("data:image/png") ||
             !File.ReadAllText(Path.Combine(copy, "summary.csv")).Contains("'=1+2") || File.ReadAllText(raw) != input)
             throw new Exception("报表与原始 CSV");
         File.WriteAllText(raw, Meter.CsvHeader + "\r\n" + row(1, 10, "0,0.003,ok") + row(2, 110, "0,0.003,ok"));

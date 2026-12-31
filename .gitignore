@@ -1,6 +1,9 @@
 /*
 !/.gitignore
 !/README.md
+!/AGENTS.md
+/tools/TestReport/*.docx
+/tools/TestReport/~$*
 !/CODING_STANDARD.md
 !/DESIGN.md
 !/接线资料/

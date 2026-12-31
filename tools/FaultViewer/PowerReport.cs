@@ -117,7 +117,26 @@ section{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
 b{display:block;color:#007377;font-size:21px}img{width:100%}table{border-collapse:collapse;width:100%;table-layout:fixed}
 td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #dce7ec;overflow-wrap:anywhere}th{width:16%;color:#527182}
 footer{color:#526c7c;margin-top:16px}button{float:right;cursor:pointer;padding:7px 16px;background:white;border:1px solid #91acb5}
-@media print{button{display:none}body{margin:0;font-size:11px}td,th{padding:4px}article{break-inside:avoid}}</style>
+.paper{display:none}
+@page{size:A4;margin:25.4mm 31.75mm}
+@media print{
+ header,body>h1,button,strong{display:none}body{padding:0;margin:0;color:black;font:10.5pt/1.5 'Times New Roman',SimSun,serif}
+ .paper{display:block}.cover,nav{break-after:page}.cover{height:233mm;position:relative;text-align:center}
+ .cover h1{margin:0;padding-top:29mm;font-size:22pt}.cover table{position:absolute;top:164mm}
+ .cover td,.cover th{color:black;font-size:12pt;border:.5pt solid black;height:7.5mm;text-align:center;font-weight:normal}
+ .cover th{width:33%}.cover tr:last-child td{height:13mm}
+ nav{text-align:center}nav a{display:block;text-align:left;color:black;text-decoration:none;margin-top:5mm}
+ h2{font-size:15pt;margin:4mm 0 2mm;break-after:avoid}article,tr,img{break-inside:avoid}
+ section{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}article{overflow-wrap:anywhere;padding:4px}
+ td,th{padding:2px 4px}b{font-size:12pt}footer{font-size:9pt}
+}</style>
+<div class='paper cover'><h1>J232 功耗测试报告</h1><table>
+<tr><th>编制人</th><td></td></tr><tr><th>审核人</th><td></td></tr>
+<tr><th>日期</th><td>").Append(DateTime.Today.ToString("yyyy/MM/dd", System.Globalization.CultureInfo.InvariantCulture))
+            .Append(@"</td></tr><tr><th>版本</th><td>V1.0</td></tr>
+<tr><th>修订记录</th><td>首次编制，记录测试条件、电流趋势及统计结果。</td></tr></table></div>
+<nav class='paper'>目录<a href='#results'>1　测试结果</a><a href='#trend'>2　电流趋势</a><a href='#setup'>3　测试条件与版本</a></nav>
+<h2 class='paper' id='results'>1　测试结果</h2>
 <header><button onclick='window.print()'>打印 / 保存 PDF</button>J232　 /　 PM9817D</header><h1>功耗测试报告</h1>");
         html.Append(WebUtility.HtmlEncode(d.Started + "　 ·　 " + basis + "　 ·　 " + Outcome));
         html.Append("<section>");
@@ -133,7 +152,7 @@ footer{color:#526c7c;margin-top:16px}button{float:right;cursor:pointer;padding:7
             {
                 if (j == 8)
                 {
-                    html.Append("</section><strong>电流趋势　 /　 mA</strong>");
+                    html.Append("</section><h2 class='paper' id='trend'>2　电流趋势（mA）</h2><strong>电流趋势　 /　 mA</strong>");
                     using (var bmp = new Bitmap(1100, 240)) using (var g = Graphics.FromImage(bmp)) using (
                         var stream = new MemoryStream()) using (var font = new Font("Segoe UI", 11))
                     {
@@ -142,7 +161,7 @@ footer{color:#526c7c;margin-top:16px}button{float:right;cursor:pointer;padding:7
                         html.Append("<img alt='电流趋势' src='data:image/png;base64," +
                                     Convert.ToBase64String(stream.ToArray()) + "'>");
                     }
-                    html.Append("<table>");
+                    html.Append("<h2 class='paper' id='setup'>3　测试条件与版本</h2><table>");
                 }
                 if (j % 2 == 0) html.Append("<tr>");
                 html.Append("<th>" + label + "</th><td>" + v + "</td>");
