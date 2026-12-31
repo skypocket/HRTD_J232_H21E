@@ -9,9 +9,11 @@ param(
     [switch]$DmaStress,
     [switch]$ReferenceWait,
     [switch]$PowerMatrix,
-    [switch]$TxCompare
+    [switch]$TxCompare,
+    [switch]$RenewOnRead
 )
 $ErrorActionPreference = 'Stop'
+if ($RenewOnRead -and !$TxCompare) { throw 'RenewOnRead requires -TxCompare' }
 if ($TxCompare) {
     if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(32) }
     if ($PowerMatrix -or $Boost -or $Idle -or $Cache -or $DmaStress -or $ReferenceWait -or $AdcHz -ne 1000000 -or $MHz.Count -ne 1 -or $MHz[0] -ne 32) {
@@ -57,6 +59,7 @@ foreach ($rate in $MHz) {
     if ($ReferenceWait) { $name += "_ReferenceWait" }
     if ($PowerMatrix) { $name += "_Matrix" }
     if ($TxCompare) { $name = 'Bench_32_TxCompare' }
+    if ($RenewOnRead) { $name = 'Bench_32_TxRenew' }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -76,6 +79,7 @@ foreach ($rate in $MHz) {
     if ($Idle -and $rate -eq 32 -and !$ReferenceWait) { $cc.Define += ",ACQ_DMA_FAST_RAM=1" }
     if ($PowerMatrix) { $cc.Define += ",ACQ_POWER_MATRIX=1" }
     if ($TxCompare) { $cc.Define += ",ACQ_UART_TX_COMPARE=1" }
+    if ($RenewOnRead) { $cc.Define += ",ACQ_RENEW_ON_READ=1" }
     [void]$targets.AppendChild($target)
 }
 if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }

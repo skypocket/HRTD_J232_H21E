@@ -667,9 +667,17 @@ static void shell_record(bool trigger, char *out, size_t capacity)
 #endif
 
 /** @brief 替换短时隙，维持 Server 双向连接。 @param[in] now 本机单调微秒。 @return 窗口已提交或仍可用。 */
-static bool hold_window(uint64_t now)
+static bool hold_window(uint64_t now, bool read_received)
 {
-    if (s_stream_window > now + 500000U && s_io.window_active && s_io.window_close_us == s_stream_window) return true;
+    /* 主机逐块等待应答。窗口将到期时，在请求已收齐、应答尚未提交的间隙换窗。
+     * 没有新 READ 时仍在剩余 500 ms 处续窗，避免空闲连接过期。 */
+#if defined(ACQ_UART_TX_COMPARE) && defined(ACQ_RENEW_ON_READ)
+    const uint32_t margin = read_received && s_transfer.id ? 1000000U : 500000U;
+#else
+    (void)read_received;
+    const uint32_t margin = 500000U;
+#endif
+    if (s_stream_window > now + margin && s_io.window_active && s_io.window_close_us == s_stream_window) return true;
     s_stream_window = now + J232_IDLE_US;
     return radio_io_window(&s_io, now, s_stream_window, HD21E_CONNECT_RX | HD21E_CONNECT_TX) == OK;
 }
@@ -746,7 +754,7 @@ static void request_upload(uint64_t now)
     static uint64_t s_retry_at  = 0U;
     if (s_transfer.id || s_bench_record.state != BENCH_RECORD_COMPLETE || now < s_retry_at ||
         s_bench_record.event_tick == s_announced || !hd21e_f407_link_up() ||
-        now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U || !hold_window(now)) return;
+        now < s_bench_record.event_tick / (SAMPLING_TICK_HZ / 1000000U) + 250000U || !hold_window(now, false)) return;
     const uint32_t seq         = acq_business_next_uplink(&s_business);
     const business_message_t m = {.opcode = J232_OFFER, .transaction = seq, .counter = seq};
     s_retry_at                 = now + 200000U;
@@ -767,7 +775,7 @@ static bool transfer_rx(const io_rx_t *rx, uint64_t now)
     business_message_t m   = {0};
     if (!hd21e_f407_link_up() || !session || p[2] != 0U || p[3] != acq_identity().node || j232_read_le16(p + 6) != rx->len - H21E_RX_HEADER ||
         !business_message_parse(p + H21E_RX_HEADER, rx->len - H21E_RX_HEADER, &m) || !m.transaction || !m.counter ||
-        !hold_window(now)) return true;
+        !hold_window(now, m.opcode == J232_READ)) return true;
     (void)transfer_reply(&m, session, acq_business_next_uplink(&s_business), now, true);
     s_transfer_until = s_transfer.id ? s_transfer.expiry : now + 1200000U;
     return true;
@@ -833,7 +841,7 @@ static void radio_service(void)
 #ifdef HC32F460
     request_upload(now_us);
     if (now_us < s_transfer_until) {
-        if (s_transfer.id) (void)hold_window(now_us);
+        if (s_transfer.id) (void)hold_window(now_us, false);
         return;
     }
     if (s_stream_window != 0U) {
