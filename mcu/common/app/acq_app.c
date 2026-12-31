@@ -35,6 +35,9 @@ static j232_identity_t acq_identity(void) { return (j232_identity_t)J232_FACTORY
 #include "slot.h"
 #include "status_led.h"
 #include "board/acq_board.h"
+#if defined(ACQ_UART_TX_COMPARE)
+#include "uart_tx_bench.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -589,6 +592,7 @@ static void schedule_wired_window(uint64_t now_us)
 
 #ifdef HC32F460
 static transfer_t s_transfer;
+static uint64_t s_announced;
 static uint64_t s_transfer_until;
 static uint64_t s_stream_window;
 static uint32_t s_link_epoch;
@@ -739,7 +743,6 @@ static bool transfer_reply(const business_message_t *m, uint16_t session, uint32
 /** @brief 录波齐全后主动申请上传，收到许可前只发送元数据。 @param[in] now 单调微秒。 */
 static void request_upload(uint64_t now)
 {
-    static uint64_t s_announced = 0U;
     static uint64_t s_retry_at  = 0U;
     if (s_transfer.id || s_bench_record.state != BENCH_RECORD_COMPLETE || now < s_retry_at ||
         s_bench_record.event_tick == s_announced || !hd21e_f407_link_up() ||
@@ -926,6 +929,9 @@ void acq_app_init(void)
  */
 void acq_app_step(void)
 {
+#if defined(ACQ_UART_TX_COMPARE)
+    uart_tx_bench_step(&s_bench_record, &s_announced, s_transfer.id);
+#endif
 #if ACQ_OTA
     sampling_maintenance(s_transfer.maintenance);
 #endif

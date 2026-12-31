@@ -3,7 +3,9 @@
 #define HRTD_J232_VERSION_H
 
 /** 编译进固件的版本：语义版本 + 实际编译日期时间。 */
-#if defined(HC32F460) && defined(ACQ_POWER_MATRIX) && ACQ_SYSCLK_MHZ == 32
+#if defined(HC32F460) && defined(ACQ_UART_TX_COMPARE)
+#define HRTD_J232_FW_VERSION "v0.7.13-tx " __DATE__ " " __TIME__
+#elif defined(HC32F460) && defined(ACQ_POWER_MATRIX) && ACQ_SYSCLK_MHZ == 32
 #define HRTD_J232_FW_VERSION "v0.7.12-matrix " __DATE__ " " __TIME__
 #elif defined(HC32F460) && defined(ACQ_POWER_MATRIX)
 #define HRTD_J232_FW_VERSION "v0.7.8-matrix " __DATE__ " " __TIME__

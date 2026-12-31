@@ -4,6 +4,11 @@ $out = Join-Path $PSScriptRoot '../../build/mcu/test_acq.exe'
 New-Item -ItemType Directory -Force -Path (Split-Path $out) | Out-Null
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+    $txOut = Join-Path $PSScriptRoot '../../build/mcu/test_uart_tx_dma.exe'
+    gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I HC32F460/port tests/test_uart_tx_dma.c -o $txOut
+    if ($LASTEXITCODE) { throw 'USART1 TX DMA test compilation failed' }
+    & $txOut
+    if ($LASTEXITCODE) { throw 'USART1 TX DMA test failed' }
     $auxOut = Join-Path $PSScriptRoot '../../build/mcu/test_aux_window.exe'
     gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -I HC32F460/port -I ../common/protocol -I common -I common/protocol tests/test_aux_window.c -o $auxOut
     if ($LASTEXITCODE) { throw 'ADC2 timing test compilation failed' }

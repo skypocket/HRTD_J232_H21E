@@ -14,7 +14,7 @@ enum {
     UART_RING_US       = UART_RING * 10U,
     UART_TX_TIMEOUT_MS = 5U
 };
-/* 不高于 32 MHz 时 ADC1 独占 DMA1。USART1 发送由中断推进。 */
+/* 不高于 32 MHz 时 ADC1 独占 DMA1。USART1 默认由中断发送。 */
 #if ACQ_ADC_FAST && ACQ_SYSCLK_MHZ <= 32
 #define UART_RX_DMA CM_DMA2
 #define UART_RX_EVENT AOS_DMA2_1
@@ -43,6 +43,42 @@ static volatile uint32_t s_tx_aborted; /**< 看门狗中止次数。 */
 
 static board_uart_stats_t s_stats;
 
+#if defined(ACQ_UART_TX_COMPARE)
+#if !ACQ_LOW_POWER || ACQ_SYSCLK_MHZ != 32 || ACQ_ADC_RATE_HZ != 1000000 || defined(ACQ_POWER_MATRIX)
+#error "USART1 TX comparison requires the standalone 32 MHz LowPower target"
+#endif
+#include "uart_tx_load.h"
+volatile uart_tx_test_t uart_tx_test;
+
+int uart_tx_select(unsigned dma)
+{
+    if (s_tx_active || (CM_DMA2->CHEN & DMA_CHEN_CHEN_3)) return 0;
+    NVIC_DisableIRQ(INT005_IRQn);
+    NVIC_ClearPendingIRQ(INT005_IRQn);
+    uart_tx_test.dma = dma;
+    if (!dma) NVIC_EnableIRQ(INT005_IRQn);
+    return 1;
+}
+
+/* DMA 完成时末字节尚可能在移位寄存器，仍由看门狗等待 USART TC。 */
+static void tx_dma_irq(void)
+{
+    if (DMA_GetTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3) == SET) {
+        CM_USART1->CR1 &= ~USART_INT_TX_EMPTY;
+        DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3);
+        s_tx_index = s_tx_length;
+        ++uart_tx_test.dma_frames;
+    }
+}
+
+static void tx_dma_clear(void)
+{
+    DMA_ClearErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH3 | DMA_FLAG_REQ_ERR_CH3);
+    DMA_ClearTransCompleteStatus(CM_DMA2, DMA_FLAG_TC_CH3);
+    NVIC_ClearPendingIRQ(INT007_IRQn);
+}
+#endif
+
 board_uart_stats_t board_uart_stats(void)
 {
     s_stats.tx_aborted = s_tx_aborted;
@@ -70,6 +106,14 @@ void acq_uart_tx_watchdog(uint32_t now_ms)
         s_tx_active = false;
     } else if (now_ms - s_tx_started_ms >= UART_TX_TIMEOUT_MS) {
         CM_USART1->CR1 &= ~USART_INT_TX_EMPTY;
+#if defined(ACQ_UART_TX_COMPARE)
+        if (uart_tx_test.dma) {
+            CM_DMA2->CHEN &= ~DMA_CHEN_CHEN_3;
+            if (DMA_GetErrStatus(CM_DMA2, DMA_FLAG_TRANS_ERR_CH3 | DMA_FLAG_REQ_ERR_CH3))
+                ++uart_tx_test.errors;
+            tx_dma_clear();
+        }
+#endif
         NVIC_ClearPendingIRQ(INT005_IRQn);
         s_tx_active = false;
         ++s_tx_aborted;
@@ -148,6 +192,15 @@ bool uart6_dma_start(void)
     NVIC_ClearPendingIRQ(INT005_IRQn);
     NVIC_SetPriority(INT005_IRQn, 2U);
     NVIC_EnableIRQ(INT005_IRQn);
+#if defined(ACQ_UART_TX_COMPARE)
+    AOS_SetTriggerEventSrc(AOS_DMA2_3, EVT_SRC_USART1_TI);
+    const stc_irq_signin_config_t tc_irq = {
+        .enIntSrc = INT_SRC_DMA2_TC3, .enIRQn = INT007_IRQn, .pfnCallback = tx_dma_irq};
+    if (INTC_IrqSignIn(&tc_irq) != LL_OK) return false;
+    tx_dma_clear();
+    NVIC_SetPriority(INT007_IRQn, 2U);
+    NVIC_EnableIRQ(INT007_IRQn);
+#endif
     USART_FuncCmd(CM_USART1, USART_TX, ENABLE);
     return rx_arm();
 }
@@ -201,7 +254,7 @@ uart6_rx_result_t uart6_dma_read(uint8_t *bytes, size_t capacity, size_t *length
 }
 
 /**
- * @brief 由 CPU 写入首字节起发，其余字节由 USART1 TI 中断发送。
+ * @brief CPU 写入首字节，其余由 TI 中断发送。对照台架可切至校验过的 DMA2 CH3。
  * @param[in] bytes 完整字节序列，调用返回后可复用。
  * @param[in] length 字节数，最大为 H21E_UART_FRAME_MAX。
  * @return 发送成功受理为 true。上一帧未线排空时返回 false。
@@ -216,6 +269,19 @@ bool uart6_dma_send(const uint8_t *bytes, size_t length)
         return false;
     }
     memcpy(s_tx, bytes, length);
+#if defined(ACQ_UART_TX_COMPARE)
+    if (uart_tx_test.dma && length > 1U) {
+        tx_dma_clear();
+        const unsigned loads = uart_tx_load((uint32_t)&s_tx[1], (uint32_t)&CM_USART1->TDR, (uint16_t)(length - 1U));
+        if (!loads || dma2_channel(DMA_CH3, ENABLE) != LL_OK) {
+            ++uart_tx_test.errors;
+            return false;
+        }
+        if (loads > 1U) ++uart_tx_test.reloads;
+    } else {
+        ++uart_tx_test.irq_frames;
+    }
+#endif
     const uint32_t key = os_lock();
     s_tx_index = 1U;
     s_tx_length = (uint32_t)length;

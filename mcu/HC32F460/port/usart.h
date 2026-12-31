@@ -8,6 +8,14 @@
  * @param[in] now_ms 当前系统毫秒数，使用无符号差判断超时。
  */
 void acq_uart_tx_watchdog(uint32_t now_ms);
+#if defined(ACQ_UART_TX_COMPARE)
+/* 仅在低功耗台架的空闲帧边界切换。 */
+typedef struct {
+    uint32_t dma, irq_frames, dma_frames, errors, reloads, zero_count, addr_mismatch, count_mismatch;
+} uart_tx_test_t;
+extern volatile uart_tx_test_t uart_tx_test;
+int uart_tx_select(unsigned dma);
+#endif
 #if CONFIG_DEBUG_SHELL
 /** @brief 主循环从 USART3 接收环取一个字节，不等待中断。
  * @param[out] out 本次调用借用的非空单字节缓冲。

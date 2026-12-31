@@ -8,9 +8,17 @@ param(
     [switch]$Idle,
     [switch]$DmaStress,
     [switch]$ReferenceWait,
-    [switch]$PowerMatrix
+    [switch]$PowerMatrix,
+    [switch]$TxCompare
 )
 $ErrorActionPreference = 'Stop'
+if ($TxCompare) {
+    if (!$PSBoundParameters.ContainsKey('MHz')) { $MHz = @(32) }
+    if ($PowerMatrix -or $Boost -or $Idle -or $Cache -or $DmaStress -or $ReferenceWait -or $AdcHz -ne 1000000 -or $MHz.Count -ne 1 -or $MHz[0] -ne 32) {
+        throw 'TxCompare requires the standalone 32 MHz LowPower target at 1 MHz ADC1'
+    }
+    $Idle = $true
+}
 if (($DmaStress -or $ReferenceWait) -and (!$Idle -or $MHz.Count -ne 1 -or $MHz[0] -ne 32)) {
     throw 'DMA comparison requires -MHz 32 -Idle'
 }
@@ -37,6 +45,7 @@ $project = Join-Path $dir 'GeneratedClockTest.uvprojx'
 [xml]$xml = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dir 'ACQ_HC32F460.uvprojx')
 $targets = $xml.Project.Targets
 $base = $targets.Target | Where-Object TargetName -eq 'ACQ_F460_Debug'
+if ($TxCompare) { $base = $targets.Target | Where-Object TargetName -eq 'ACQ_F460_LowPower' }
 foreach ($target in @($targets.Target)) { [void]$targets.RemoveChild($target) }
 foreach ($rate in $MHz) {
     $name = "Bench_$rate"
@@ -47,6 +56,7 @@ foreach ($rate in $MHz) {
     if ($DmaStress) { $name += "_Stress" }
     if ($ReferenceWait) { $name += "_ReferenceWait" }
     if ($PowerMatrix) { $name += "_Matrix" }
+    if ($TxCompare) { $name = 'Bench_32_TxCompare' }
     $target = $base.CloneNode($true)
     $target.TargetName = $name
     $common = $target.TargetOption.TargetCommonOption
@@ -65,6 +75,7 @@ foreach ($rate in $MHz) {
     if ($DmaStress) { $cc.Define += ",ACQ_DMA_STRESS=1" }
     if ($Idle -and $rate -eq 32 -and !$ReferenceWait) { $cc.Define += ",ACQ_DMA_FAST_RAM=1" }
     if ($PowerMatrix) { $cc.Define += ",ACQ_POWER_MATRIX=1" }
+    if ($TxCompare) { $cc.Define += ",ACQ_UART_TX_COMPARE=1" }
     [void]$targets.AppendChild($target)
 }
 if (@($targets.Target).Count -ne $MHz.Count) { throw "Unexpected target count" }

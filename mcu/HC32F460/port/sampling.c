@@ -506,7 +506,7 @@ void sampling_switch_end(void)
 }
 #endif
 
-#if CONFIG_DEBUG_SHELL
+#if CONFIG_DEBUG_SHELL || defined(ACQ_UART_TX_COMPARE)
 /** @brief 主循环调用，与 PB0 中断互斥，不覆盖未消费的硬件事件。 */
 uint32_t sampling_test_trigger(uint32_t consumed, bool busy)
 {
