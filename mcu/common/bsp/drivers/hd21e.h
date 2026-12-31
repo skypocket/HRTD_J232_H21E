@@ -53,6 +53,8 @@ typedef struct {
     uint32_t scan_ok, scan_short, scan_late, scan_changed, scan_not_ready, scan_early, scan_max_us;
     uint32_t first_read, first_other, miss_opcode, send_retries, offer_retries;
     uint32_t matched, stray, peak_us, read_miss, other_miss;
+    uint32_t last_matched_token, duplicate_result, late_result;
+    uint32_t rechecks, recheck_hits, retry_token, retry_elapsed_us, receipt_elapsed_us;
     uint32_t notices, notice_miss, query_miss, notice_retries;
     uint32_t miss_length, miss_token, miss_margin, miss_changed, discarded;
 } hd21e_diag_t;

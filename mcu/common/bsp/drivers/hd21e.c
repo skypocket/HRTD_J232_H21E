@@ -26,6 +26,7 @@ enum {
     HD21E_NEXT_RETRY_US    = 48000U,
     HD21E_RETRY_GUARD_US   = 6000U,
     HD21E_POLL_BYTES       = 64U,
+    HD21E_RECHECK_BATCHES  = 4U, /* 含首次读取最多 320 字节，覆盖最大帧和回执。 */
     HD21E_POLL_INTERVAL_US = 1000U,
     HD21E_READY_TX         = 4U,
     HD21E_PROFILE_ID       = 0x2100U,
@@ -269,6 +270,9 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                 record->token == data->tx_token) {
                 ++data->diag.matched;
                 const uint64_t elapsed = now_us - data->tx_first_us;
+                data->diag.last_matched_token = record->token;
+                if (record->token == data->diag.retry_token)
+                    data->diag.receipt_elapsed_us = (uint32_t)elapsed;
                 if (elapsed > data->diag.peak_us) data->diag.peak_us = (uint32_t)elapsed;
                 status_t status = record->payload[0] == 0U ? OK : EIO;
 
@@ -282,6 +286,10 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
                 }
             } else {
                 ++data->diag.stray;
+                if (record->length == 2U && record->token) {
+                    if (record->token == data->diag.miss_token) ++data->diag.late_result;
+                    else if (record->token == data->diag.last_matched_token) ++data->diag.duplicate_result;
+                }
             }
             break;
         case H21E_DATA_RX:
@@ -329,7 +337,7 @@ static void process_record(hd21e_data_t *data, const h21e_record_t *record, uint
  * @param[in] now_us 当前时间。
  * @note 每轮最多读取固定批量，避免单次轮询长期占用主循环。
  */
-static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t now_us)
+static size_t poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t now_us)
 {
     uint8_t bytes[HD21E_POLL_BYTES];
     bool gap     = false;
@@ -366,6 +374,7 @@ static void poll_uart(hd21e_data_t *data, const hd21e_config_t *config, uint64_t
             }
         }
     }
+    return count;
 }
 
 /**
@@ -659,6 +668,22 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
     (void)budget;
     poll_uart(data, config, now_us);
 
+    /* 到达补发或最终裁决时刻才复查 DMA。前一帧可能将 14 字节回执切在
+     * 64 字节批次边界。限制复查次数，持续接收时仍能返回采样任务。 */
+    if (data->tx_pending && data->tx_sent &&
+        ((data->tx_retries_left && now_us >= data->tx_retry_us) || now_us > data->tx_due.finish_by_us)) {
+        const uint32_t matched = data->diag.matched;
+        ++data->diag.rechecks;
+        for (unsigned i = 0; i < HD21E_RECHECK_BATCHES && data->tx_pending; ++i) {
+            const uint64_t current = config->io.now_us(config->io.ctx);
+            if (current > now_us) now_us = current;
+            if (poll_uart(data, config, now_us) < HD21E_POLL_BYTES) break;
+        }
+        if (data->diag.matched != matched) ++data->diag.recheck_hits;
+        const uint64_t current = config->io.now_us(config->io.ctx);
+        if (current > now_us) now_us = current;
+    }
+
     /* 模组重启也要重发。身份确认前不交付业务窗口，重试不依赖 PPS。 */
     if (data->boot_seen && !data->installed) {
         if (!data->wake_high) {
@@ -773,6 +798,9 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 if (data->tx_sent) {
                     --data->tx_retries_left;
                     ++data->diag.send_retries;
+                    data->diag.retry_token = data->tx_token;
+                    data->diag.retry_elapsed_us = (uint32_t)(now_us - data->tx_first_us);
+                    data->diag.receipt_elapsed_us = 0U;
                     if (data->tx_policy == RADIO_RETRY_OFFER) ++data->diag.offer_retries;
                     if (data->tx_policy == RADIO_RETRY_NOTICE) ++data->diag.notice_retries;
                     data->tx_retry_us = now_us + HD21E_NEXT_RETRY_US;

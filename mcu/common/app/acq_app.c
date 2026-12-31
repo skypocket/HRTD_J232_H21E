@@ -671,7 +671,7 @@ static bool hold_window(uint64_t now, bool read_received)
 {
     /* 主机逐块等待应答。窗口将到期时，在请求已收齐、应答尚未提交的间隙换窗。
      * 没有新 READ 时仍在剩余 500 ms 处续窗，避免空闲连接过期。 */
-#if defined(ACQ_UART_TX_COMPARE) && defined(ACQ_RENEW_ON_READ)
+#if !defined(ACQ_UART_TX_COMPARE) || defined(ACQ_RENEW_ON_READ)
     const uint32_t margin = read_received && s_transfer.id ? 1000000U : 500000U;
 #else
     (void)read_received;
@@ -939,11 +939,16 @@ void acq_app_step(void)
 {
 #if defined(ACQ_UART_TX_COMPARE)
     uart_tx_bench_step(&s_bench_record, &s_announced, s_transfer.id);
+    const bool profile = (++tx_loops & 31U) == 0U;
+    const uint32_t start_us = profile ? (uint32_t)sampling_now_us() : 0U;
 #endif
 #if ACQ_OTA
     sampling_maintenance(s_transfer.maintenance);
 #endif
     sampling_service();
+#if defined(ACQ_UART_TX_COMPARE)
+    const uint32_t sampled_us = profile ? (uint32_t)sampling_now_us() : 0U;
+#endif
 #if CONFIG_TEST_WIRED_PPS
     service_wired_pps();
 #endif
@@ -957,7 +962,20 @@ void acq_app_step(void)
     if (s_bench_record.state == BENCH_RECORD_GAP)
         sampling_release_record(s_bench_record.consumed_fault, s_bench_record.event_tick);
 #endif
+#if defined(ACQ_UART_TX_COMPARE)
+    const uint32_t captured_us = profile ? (uint32_t)sampling_now_us() : 0U;
+#endif
     radio_service();
+#if defined(ACQ_UART_TX_COMPARE)
+    if (profile) {
+        const uint32_t radio_us = (uint32_t)sampling_now_us() - captured_us;
+        ++tx_profile[0];
+        tx_profile[1] += sampled_us - start_us;
+        tx_profile[2] += captured_us - sampled_us;
+        tx_profile[3] += radio_us;
+        if (radio_us > tx_profile[4]) tx_profile[4] = radio_us;
+    }
+#endif
     service_status_led();
 #ifdef HC32F460
     static uint32_t s_reset_ms = 0U;

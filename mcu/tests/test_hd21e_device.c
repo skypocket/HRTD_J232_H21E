@@ -25,6 +25,7 @@ static struct {
     bool wake;        /**< WAKE 输出。 */
     uint8_t rx[512];  /**< 待注入的 UART 字节。 */
     size_t rx_length; /**< 待读取字节数。 */
+    bool defer_rx;    /**< 模拟首次读取快照后才提交给 DMA 的数据。 */
     uint8_t tx[512];  /**< 最近一次发送的 UART 帧。 */
     size_t tx_length; /**< 最近一次发送长度。 */
 } s_io;
@@ -58,6 +59,11 @@ static bool fake_send(void *ctx, const uint8_t *frame, size_t length)
 static size_t fake_read(void *ctx, uint8_t *bytes, size_t capacity, bool *gap)
 {
     (void)ctx;
+    if (s_io.defer_rx) {
+        s_io.defer_rx = false;
+        *gap = false;
+        return 0U;
+    }
     size_t count = capacity < s_io.rx_length ? capacity : s_io.rx_length;
 
     memcpy(bytes, s_io.rx, count);
@@ -346,6 +352,48 @@ int main(void)
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(data.window_active && data.window_end_us == retry.end_us);
 
+    /* 读块回执已完整到达，前面一帧使回执横跨两批 UART 读取。 */
+    while (radio_take_event(&dev, &event) == OK) {}
+    request.meta.policy = RADIO_RETRY_READ;
+    request.token = 0x2344U;
+    request.due.not_before_us = s_io.now_us;
+    request.due.finish_by_us = s_io.now_us + 180000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(decode_last_sent(&sent) && sent.token == request.token);
+    s_io.tx_length = 0;
+    h21e_record_t preceding = rx;
+    preceding.length = 44U;
+    preceding.payload[6] = 36U;
+    inject(&preceding);
+    result.token = request.token;
+    inject(&result);
+    assert(s_io.rx_length == 70U);
+    s_io.now_us += 32000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length && !data.tx_pending && !data.diag.send_retries);
+    assert(data.diag.rechecks == 1U && data.diag.recheck_hits == 1U);
+    assert(radio_take_event(&dev, &event) == OK && event.kind == RADIO_EVENT_RX);
+    assert(radio_take_event(&dev, &event) == OK && event.kind == RADIO_EVENT_TX_DONE &&
+           event.token == request.token && event.status == OK);
+
+    /* 初读为空，补发前第二次读取才收到回执。 */
+    const uint64_t base = s_io.now_us;
+    request.token = 0x2346U;
+    request.due.not_before_us = base;
+    request.due.finish_by_us = base + 180000U;
+    assert(radio_submit_tx(&dev, &request) == OK);
+    (void)radio_step(&dev, base, 4U);
+    assert(s_io.tx_length);
+    s_io.tx_length = 0;
+    result.token = request.token;
+    inject(&result);
+    s_io.defer_rx = true;
+    s_io.now_us += 32000U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length && !data.tx_pending && data.diag.recheck_hits == 2U);
+    assert(radio_take_event(&dev, &event) == OK && event.token == request.token && event.status == OK);
+
     /* 只读块应答允许有限的模组回执补发。重发必须保持原帧和截止时刻。 */
     while (radio_take_event(&dev, &event) == OK) {}
     request.meta.policy = RADIO_RETRY_READ;
@@ -440,6 +488,8 @@ int main(void)
     inject(&result);
     inject(&result);
     (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.duplicate_result == 1U && data.diag.retry_token == request.token);
+    assert(data.diag.retry_elapsed_us == 64000U && data.diag.receipt_elapsed_us == 129000U);
     assert(radio_take_event(&dev, &event) == OK && event.status == OK);
     assert(radio_take_event(&dev, &event) != OK);
 
@@ -464,6 +514,10 @@ int main(void)
 
     assert(data.diag.read_miss == 1U && data.diag.other_miss == 1U && data.diag.stray == 2U);
     assert(data.diag.miss_length == sizeof(body) && data.diag.miss_token == request.token);
+    result.token = request.token;
+    inject(&result);
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.late_result == 1U && data.diag.stray == 3U);
 
     /* 首个通知回执缺失时，80 ms 后只补发一次同一帧，期限仍从建窗请求起算。 */
     while (radio_take_event(&dev, &event) == OK) {}

@@ -83,6 +83,22 @@ static void command_record(debug_shell_t *shell, const char *args)
     shell_write(shell, text);
 }
 
+/** @brief 最近一次补发与对应回执均从首发起算，未收到匹配回执时 receipt_us 为零。 */
+static void command_rfretry(debug_shell_t *shell, const char *args)
+{
+    (void)args;
+    const hd21e_diag_t d = hd21e_f407_diag();
+    char text[256];
+    (void)snprintf(text, sizeof(text),
+                   "rf rechecks=%lu hits=%lu late=%lu duplicate=%lu retry_token=%lu "
+                   "retry_us=%lu receipt_us=%lu miss_token=%lu\r\n",
+                   (unsigned long)d.rechecks, (unsigned long)d.recheck_hits,
+                   (unsigned long)d.late_result, (unsigned long)d.duplicate_result,
+                   (unsigned long)d.retry_token, (unsigned long)d.retry_elapsed_us,
+                   (unsigned long)d.receipt_elapsed_us, (unsigned long)d.miss_token);
+    shell_write(shell, text);
+}
+
 /** @brief 查询协议丢弃与回执统计，不复位计数器。 */
 static void command_rfdiag(debug_shell_t *shell, const char *args)
 {
@@ -219,6 +235,7 @@ static void command_help(debug_shell_t *shell, const char *args)
 #if defined(HC32F460)
                        "  record [trigger]     status or software trigger (replaces RAM record)\r\n"
                        "  rfdiag               radio receive and receipt counters\r\n"
+                       "  rfretry              retry and receipt timing\r\n"
                        "  timing               PPS interval and ADC restart reason\r\n"
 #endif
                        "  version              build and protocol version\r\n"
@@ -234,6 +251,7 @@ static const debug_shell_command_t s_commands[] = {
 #if defined(HC32F460)
     {"record", "show or trigger bench record", command_record},
     {"rfdiag", "show radio counters", command_rfdiag},
+    {"rfretry", "show retry counters", command_rfretry},
     {"timing", "show PPS and ADC timing", command_timing},
 #endif
     {"version", "show version", command_version},
