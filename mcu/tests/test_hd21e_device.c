@@ -465,9 +465,9 @@ int main(void)
     assert(data.diag.read_miss == 1U && data.diag.other_miss == 1U && data.diag.stray == 2U);
     assert(data.diag.miss_length == sizeof(body) && data.diag.miss_token == request.token);
 
-    /* 主动通知不沿用 OFFER 查询的重发策略。 */
+    /* 首个通知回执缺失时，80 ms 后只补发一次同一帧，期限仍从建窗请求起算。 */
     while (radio_take_event(&dev, &event) == OK) {}
-    request.meta.policy = RADIO_NOTIFY_ONCE;
+    request.meta.policy = RADIO_RETRY_NOTICE;
     ++request.token;
     request.due.not_before_us = s_io.now_us + 20000U;
     request.due.finish_by_us = s_io.now_us + 180000U;
@@ -476,13 +476,21 @@ int main(void)
     assert(!s_io.tx_length);
     s_io.now_us = request.due.not_before_us;
     (void)radio_step(&dev, s_io.now_us, 4U);
-    assert(s_io.tx_length);
+    assert(s_io.tx_length == length);
+    memcpy(original, s_io.tx, length);
     s_io.tx_length = 0;
-    s_io.now_us += 80000U;
+    s_io.now_us += 79999U;
+    (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(!s_io.tx_length);
+    (void)radio_step(&dev, ++s_io.now_us, 4U);
+    assert(s_io.tx_length == length && !memcmp(original, s_io.tx, length));
+    s_io.tx_length = 0;
+    s_io.now_us += 65000U;
     (void)radio_step(&dev, s_io.now_us, 4U);
     assert(!s_io.tx_length);
     s_io.now_us = request.due.finish_by_us + 1U;
     (void)radio_step(&dev, s_io.now_us, 4U);
+    assert(data.diag.notice_retries == 1U && data.diag.offer_retries == 1U && data.diag.send_retries == 4U);
     assert(data.diag.notices == 1U && data.diag.notice_miss == 1U && !data.diag.query_miss);
     assert(!s_io.tx_length && !data.tx_pending);
 

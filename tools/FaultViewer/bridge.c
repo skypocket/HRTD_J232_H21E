@@ -444,7 +444,7 @@ static void transfer_timing_tests(void)
 {
     const uint64_t now = UINT64_C(0x100000000);
     io_due_t notice, query, other;
-    assert(transfer_tx_plan(J232_OFFER, false, true, true, now, &notice) == RADIO_NOTIFY_ONCE);
+    assert(transfer_tx_plan(J232_OFFER, false, true, true, now, &notice) == RADIO_RETRY_NOTICE);
     assert(transfer_tx_plan(J232_OFFER, true, true, true, now + 600000U, &query) == RADIO_RETRY_OFFER);
     assert(notice.finish_by_us < query.not_before_us);
     assert(notice.not_before_us == now + 20000U && notice.finish_by_us == now + 180000U);

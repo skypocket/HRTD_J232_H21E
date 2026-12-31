@@ -10,12 +10,12 @@ typedef struct {
     uint64_t finish_by_us;  /**< 最晚允许完成的时刻，必须不早于 not_before。 */
 } io_due_t;
 
-/** 区分主动通知与可补发的只读应答。零初始化及未识别策略一律不补发。 */
+/** 仅允许同一帧的只读录波通知、目录查询和读块应答补发。零初始化及未识别策略一律不补发。 */
 typedef enum {
     RADIO_RETRY_NONE,
     RADIO_RETRY_READ,
     RADIO_RETRY_OFFER,
-    RADIO_NOTIFY_ONCE
+    RADIO_RETRY_NOTICE
 } radio_tx_policy_t;
 
 #endif

@@ -4,7 +4,7 @@
 
 [接线表 Excel](接线资料/J232_HC32F460_H21E_接线表_v0.7.1_R1.xlsx) · [接线表 PDF](接线资料/J232_HC32F460_H21E_接线表_v0.7.1_R1.pdf)
 
-HC32F460 应用 v0.7.11 默认采用 32 MHz、Flash 缓存、空闲浅睡和行波 1 MS/s，需要板载 X3 外部 8 MHz 无源晶体。调试串口发送 `timing` 可核对时钟源、主频与 ADC1 标称采样率。详见[外部晶振与板级时钟](DESIGN.md#外部晶振与板级时钟)、[降频与录波上传测试](DESIGN.md#降频与录波上传测试)及[1 MS/s 连续采集与空闲浅睡](DESIGN.md#1-mss-连续采集与空闲浅睡)。
+HC32F460 应用 v0.7.12 默认采用 32 MHz、Flash 缓存、空闲浅睡和行波 1 MS/s，需要板载 X3 外部 8 MHz 无源晶体。调试串口发送 `timing` 可核对时钟源、主频与 ADC1 标称采样率。详见[外部晶振与板级时钟](DESIGN.md#外部晶振与板级时钟)、[降频与录波上传测试](DESIGN.md#降频与录波上传测试)及[1 MS/s 连续采集与空闲浅睡](DESIGN.md#1-mss-连续采集与空闲浅睡)。
 
 采集侧 [Server v0.6.1 整包](wireless/server/sdk/tools/pkg/fwpkg/bs21e/bs21e_all.fwpkg) 已启用 GPIO21 硬件复位。原 Client v0.6.0 已具备此功能。接线和上电限制见 [H21E 硬件复位](DESIGN.md#h21e-硬件复位)。
 
@@ -16,7 +16,7 @@ HC32F460 应用 v0.7.11 默认采用 32 MHz、Flash 缓存、空闲浅睡和行�
 
 ## 升级与救援
 
-HC32F460 应用 v0.7.11、工作台 v0.7.4、引导器 v0.7.0 配套 H21E Server v0.6.1、Client v0.6.0。请配套更新工作台，旧版关闭会话后无法解除[首条录波锁存](DESIGN.md#首条故障锁存与上传确认)。首次安装或从旧引导器迁移，先备份配置，再用调试器写入 `OTA_Factory.hex`。按[分区说明](DESIGN.md#mcu-ota)清理升级元数据和续传日志，保留参数与身份区。
+HC32F460 应用 v0.7.12、工作台 v0.7.4、引导器 v0.7.0 配套 H21E Server v0.6.1、Client v0.6.0。请配套更新工作台，旧版关闭会话后无法解除[首条录波锁存](DESIGN.md#首条故障锁存与上传确认)。首次安装或从旧引导器迁移，先备份配置，再用调试器写入 `OTA_Factory.hex`。按[分区说明](DESIGN.md#mcu-ota)清理升级元数据和续传日志，保留参数与身份区。
 
 后续无线升级和“设备配置”页的串口救援均选 `OTA_App.bin`。中断后重选同一文件即可续传。新应用未通过试运行时，看门狗复位后由引导器恢复可用备份。串口救援使用 PC7、PC8，详见[接线和操作](DESIGN.md#bootloader-串口救援)。
 
@@ -33,7 +33,7 @@ HC32F460 应用 v0.7.11、工作台 v0.7.4、引导器 v0.7.0 配套 H21E Server
 | 编译星闪汇集侧 | [wireless/client](wireless/client/sdk/H21E_CLIENT.hiproj) | 同上，两端各自使用配套 SDK |
 | Windows 星闪联调工作台 | [Visual Studio 工程](tools/FaultViewer/J232Viewer.sln) 和 [操作说明](DESIGN.md#windows-上位机) | 运行 `pwsh -File tools/FaultViewer/build.ps1`。支持五路监测、串口透传、压力测试、双速录波、频谱、[采集参数](DESIGN.md#采集参数)、[PM9817D 功耗报表](DESIGN.md#功耗测试)和 MCU 升级 |
 | 编译可升级固件 | [OTA 构建脚本](mcu/HC32F460/build-ota.ps1) | 首次有线写入合并镜像，后续无线升级仅选 `OTA_App.bin` |
-| 默认 MCU 运行档 | [32 MHz 缓存浅睡与星闪复测](DESIGN.md#默认运行档与星闪诊断) | v0.7.11 行波 1 MS/s，76 轮录波与内存一致。独立关闭 SWD 会话后，仅 MCU 持续采集 7.004 mA，每分钟上传一条 7.089 mA |
+| 默认 MCU 运行档 | [32 MHz 缓存浅睡与星闪复测](DESIGN.md#默认运行档与星闪诊断) | v0.7.12 行波 1 MS/s，30 轮完整确认，[主动通知补发与回执](DESIGN.md#v0712-主动通知补发与线缆复测)见专项复测。v0.7.11 另通过 76 轮内存比对，关闭 SWD 会话后仅 MCU 持续采集 7.004 mA，每分钟上传一条 7.089 mA |
 | 对照历史运行档 | [v0.7.9 长测](DESIGN.md#缓存浅睡与上传复测) · [无调试会话功耗](DESIGN.md#关闭-swd-会话后的电流) · [分项对照](DESIGN.md#调试连接的影响与建议) | 32 和 64 MHz 缓存浅睡各通过 76 轮，每分钟上传一条平均 7.083 和 8.783 mA |
 | 查看本机资料 | [资料索引](docs/README.md) | 接线表、手册、测试报告、原始记录与历史交接，仅本机保留 |
 

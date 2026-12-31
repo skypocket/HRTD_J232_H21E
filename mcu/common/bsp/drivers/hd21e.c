@@ -22,6 +22,7 @@ enum {
     HD21E_WINDOW_RETRY_US  = 50000U,
     HD21E_FIRST_RETRY_US   = 32000U,
     HD21E_OFFER_RETRY_US   = 64000U,
+    HD21E_NOTICE_RETRY_US  = 80000U,
     HD21E_NEXT_RETRY_US    = 48000U,
     HD21E_RETRY_GUARD_US   = 6000U,
     HD21E_POLL_BYTES       = 64U,
@@ -527,7 +528,7 @@ static status_t hd21e_submit_tx(radio_dev_t *dev, const radio_tx_req_t *request)
     data->tx_due         = request->due;
     data->tx_policy = request->meta.policy;
     data->tx_retries_left = data->tx_policy == RADIO_RETRY_READ ? 2U :
-                            data->tx_policy == RADIO_RETRY_OFFER ? 1U : 0U;
+                            (data->tx_policy == RADIO_RETRY_OFFER || data->tx_policy == RADIO_RETRY_NOTICE) ? 1U : 0U;
     data->generation     = request->generation;
     data->tx_session     = request->meta.session != 0U ? request->meta.session : config->session;
     data->tx_source      = request->meta.source != 0U ? request->meta.source : config->identity.node;
@@ -739,7 +740,7 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                 if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.read_miss;
                 else {
                     ++data->diag.other_miss;
-                    if (data->tx_policy == RADIO_NOTIFY_ONCE) ++data->diag.notice_miss;
+                    if (data->tx_policy == RADIO_RETRY_NOTICE) ++data->diag.notice_miss;
                     if (data->tx_policy == RADIO_RETRY_OFFER) ++data->diag.query_miss;
                 }
                 data->diag.miss_length = data->tx_length;
@@ -773,16 +774,19 @@ static uint64_t hd21e_step(radio_dev_t *dev, uint64_t now_us, unsigned budget)
                     --data->tx_retries_left;
                     ++data->diag.send_retries;
                     if (data->tx_policy == RADIO_RETRY_OFFER) ++data->diag.offer_retries;
+                    if (data->tx_policy == RADIO_RETRY_NOTICE) ++data->diag.notice_retries;
                     data->tx_retry_us = now_us + HD21E_NEXT_RETRY_US;
                 } else {
                     if (data->tx_policy == RADIO_RETRY_READ) ++data->diag.first_read;
                     else ++data->diag.first_other;
-                    if (data->tx_policy == RADIO_NOTIFY_ONCE) ++data->diag.notices;
+                    if (data->tx_policy == RADIO_RETRY_NOTICE) ++data->diag.notices;
                     data->tx_first_us = now_us;
                     data->tx_margin = (uint32_t)(data->window_end_us - now_us);
                     data->tx_first_window = data->window_id;
-                    data->tx_retry_us = now_us + (data->tx_policy == RADIO_RETRY_OFFER ?
-                                                   HD21E_OFFER_RETRY_US : HD21E_FIRST_RETRY_US);
+                    uint32_t delay = HD21E_FIRST_RETRY_US;
+                    if (data->tx_policy == RADIO_RETRY_OFFER) delay = HD21E_OFFER_RETRY_US;
+                    if (data->tx_policy == RADIO_RETRY_NOTICE) delay = HD21E_NOTICE_RETRY_US;
+                    data->tx_retry_us = now_us + delay;
                     data->tx_sent = true;
                 }
             }
