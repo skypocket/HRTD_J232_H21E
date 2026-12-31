@@ -5,9 +5,14 @@ param(
     [ValidateSet(1,2,3)][int]$Node = 1, [switch]$Trigger,
     [string]$Output = (Join-Path $PSScriptRoot '../../build/bench-wave'),
     [ValidateSet(125000,250000,500000,1000000)][int]$ExpectedRate = 1000000,
-    [switch]$Boost
+    [switch]$Boost,
+    [switch]$WirelessOnly,
+    [uint64]$ExpectedTick
 )
 $ErrorActionPreference = 'Stop'
+if ($WirelessOnly -and ($Boost -or $Trigger -or !$ExpectedTick)) {
+    throw '关闭 USART3 的对照台架要求提供快照时标 -ExpectedTick，不能使用 -Boost 或 -Trigger'
+}
 if ($Boost) {
     if (!$PSBoundParameters.ContainsKey('ExpectedRate')) { $ExpectedRate = 125000 }
     if ($ExpectedRate -ne 125000) { throw '动态台架要求 125000 Hz' }
@@ -37,7 +42,7 @@ function Assert-ClockStep([string]$Line, [int]$MHz, [int]$Step) {
         throw "未观察到预期的第 $Step 次切换或出现额外重启"
     }
 }
-try {
+function Read-BenchState {
     $debug.ReadTimeout = 12000
     $debug.WriteTimeout = 800
     $debug.Open()
@@ -76,6 +81,16 @@ try {
         $epoch = $initialEpoch + 1
         $restart = $initialRestarts + 1
     }
+}
+try {
+    if ($WirelessOnly) {
+        # 对照固件只重发第一条完整记录。采样连续性由试验前后的 SRAM 快照核对。
+        $id = 1
+        $tick = $ExpectedTick
+        $timing = $start = $idle = $null
+    } else {
+        . Read-BenchState
+    }
     $port.ReadTimeout = 70
     $port.WriteTimeout = 800
     $port.Open()
@@ -95,8 +110,11 @@ try {
     if ([Convert]::ToBase64String($copy.Samples) -ne [Convert]::ToBase64String($wave.Samples)) { throw '文件回读不一致' }
     $wave.Export((Join-Path $path "$name.csv"))
     [IO.File]::WriteAllBytes((Join-Path $path 'payload.bin'),$wave.Samples)
-    $end = Read-BenchLine 'timing'
-    $continuous = $end -match "epoch=$epoch restarts=$restart "
+    $end = $continuous = $null
+    if (!$WirelessOnly) {
+        $end = Read-BenchLine 'timing'
+        $continuous = $end -match "epoch=$epoch restarts=$restart "
+    }
     $tr.GetMethod('Stop',[Reflection.BindingFlags]'NonPublic,Instance').Invoke($log,@())
     $rows = Import-Csv -LiteralPath (Join-Path $path 'traffic.csv')
     $reads = @($rows | Where-Object { $_.方向 -eq 'TX' -and $_.指令及字段 -like 'READ *' }).Count
@@ -114,7 +132,7 @@ try {
         Assert-ClockStep $end 32 1
         Assert-ClockStep $idle 8 2
     }
-    if (!$continuous) { throw '传输期间采样纪元改变' }
+    if (!$WirelessOnly -and !$continuous) { throw '传输期间采样纪元改变' }
     if ($wave.ConfirmWarning) { throw $wave.ConfirmWarning }
     if (!$closed) { throw '录波已保存，未观察到关闭应答' }
 } finally {
