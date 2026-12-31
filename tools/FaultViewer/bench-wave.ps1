@@ -7,7 +7,8 @@ param(
     [ValidateSet(125000,250000,500000,1000000)][int]$ExpectedRate = 1000000,
     [switch]$Boost,
     [switch]$WirelessOnly,
-    [uint64]$ExpectedTick
+    [uint64]$ExpectedTick,
+    [ValidateRange(1,4294967295)][uint32]$ExpectedId = 1
 )
 $ErrorActionPreference = 'Stop'
 if ($WirelessOnly -and ($Boost -or $Trigger -or !$ExpectedTick)) {
@@ -84,8 +85,8 @@ function Read-BenchState {
 }
 try {
     if ($WirelessOnly) {
-        # 对照固件只重发第一条完整记录。采样连续性由试验前后的 SRAM 快照核对。
-        $id = 1
+        # 旧台架反复上传第 1 条，新台架每轮从 SRAM 快照取得记录号和时标。
+        $id = $ExpectedId
         $tick = $ExpectedTick
         $timing = $start = $idle = $null
     } else {
